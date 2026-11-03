@@ -4,6 +4,7 @@
   `cloud-backup` covers Google's Auto Backup; `device-transfer` covers
   device-to-device migration (e.g. Pixel-to-Pixel transfer).
   We exclude the same PII surfaces on both channels.
+  healthify_prefs too (1.5.0): its flags describe the excluded database.
 -->
 <data-extraction-rules>
     <cloud-backup>
@@ -12,6 +13,7 @@
         <exclude domain="database" path="healthify.db-wal" />
         <exclude domain="sharedpref" path="com.google.android.gms.appid.xml" />
         <exclude domain="sharedpref" path="com.google.firebase.installations.xml" />
+        <exclude domain="sharedpref" path="healthify_prefs.xml" />
         <exclude domain="file" path="PersistedInstallation.W0RFRkFVTFRd.json" />
     </cloud-backup>
     <device-transfer>
@@ -20,6 +22,7 @@
         <exclude domain="database" path="healthify.db-wal" />
         <exclude domain="sharedpref" path="com.google.android.gms.appid.xml" />
         <exclude domain="sharedpref" path="com.google.firebase.installations.xml" />
+        <exclude domain="sharedpref" path="healthify_prefs.xml" />
         <exclude domain="file" path="PersistedInstallation.W0RFRkFVTFRd.json" />
     </device-transfer>
 </data-extraction-rules>

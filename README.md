@@ -53,11 +53,15 @@ workout player with rest timer and personal records.
   alarms, surviving reboot and app update.
 - **Insights.** Wellness-trend chart, 7-day averages and goal progress,
   weekly mood strip, current and longest streak.
-- **Streaks with a 6 PM day boundary**, so a late check-in still counts.
-- **Offline-first**, with anonymous Firestore sync for cross-device
-  history.
+- **A fern that grows with you.** Procedurally drawn and unique per install,
+  it grows with check-ins, droops (never dies) on missed days and unlocks
+  species at milestones.
+- **Forgiving streaks.** A day runs 04:00 → 04:00, yesterday can be checked
+  in until noon, and every 7 days in a row earns a streak freeze.
+- **Offline-first**, with a one-way anonymous Firestore copy (restore is
+  not available yet).
 
-No ads, no trackers, no account. Health Connect readings stay on the
+No ads, no account; anonymous usage and crash reports can be switched off. Health Connect readings stay on the
 device; only the daily summary saved with a check-in is synced.
 
 ---
@@ -112,11 +116,9 @@ in the manifest with `tools:node="remove"` — the app declares no ad data.
 Compose BOM 2024.06.00      UI
 Navigation Compose 2.7.7    Screen routing
 Room 2.6.1 (KSP)            Local SQLite
-WorkManager 2.9.0           Background scheduling
+WorkManager 2.9.0           Only cancels 1.0.0-era jobs (reminders use AlarmManager)
 Health Connect 1.1.0        Steps + sleep; optional workout write
 Firebase BOM 33.1.0         Firestore, Auth, Crashlytics, Analytics
-DataStore 1.1.1             Preferences
-Accompanist 0.34.0          Runtime permissions
 ```
 
 Release builds run R8 with `isMinifyEnabled` and resource shrinking; keep

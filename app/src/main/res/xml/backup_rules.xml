@@ -6,6 +6,8 @@
       steps). Backups would replicate this to Google servers.
     - Firebase Installations + Auth state — anonymous UIDs should regenerate
       on a new device install, not roam across devices via backup.
+    - healthify_prefs (1.5.0): its flags describe the database; restored
+      without it they suppressed reminders and the permission prompt.
 -->
 <full-backup-content>
     <exclude domain="database" path="healthify.db" />
@@ -13,5 +15,6 @@
     <exclude domain="database" path="healthify.db-wal" />
     <exclude domain="sharedpref" path="com.google.android.gms.appid.xml" />
     <exclude domain="sharedpref" path="com.google.firebase.installations.xml" />
+    <exclude domain="sharedpref" path="healthify_prefs.xml" />
     <exclude domain="file" path="PersistedInstallation.W0RFRkFVTFRd.json" />
 </full-backup-content>

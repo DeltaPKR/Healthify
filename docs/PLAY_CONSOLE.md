@@ -74,18 +74,18 @@ Check the following in the Play Console form.
 - ☑️ **Other personal info** (age, gender) — Collected, Not shared, Required, TLS, Deletable ✅
 
 #### Health and fitness
-- ☑️ **Health info** (mood, sleep hours, water intake, logged meals and their quality, the nutrition of logged foods — grams, calories, macros, Nutri-Score — and the optional calorie settings, day rating, conditions) — Collected, Not shared, Required for app's core functionality, TLS, Deletable ✅
+- ☑️ **Health info** (mood, sleep hours, water intake, logged meals and their quality, the nutrition of logged foods — grams, calories, macros, Nutri-Score — and the optional calorie settings, day rating; since 1.5.0 no health conditions) — Collected, Not shared, Required for app's core functionality, TLS, Deletable ✅
 - ☑️ **Fitness info** (step count, logged activities and their minutes, workouts done in the app — exercises, sets, reps, weights, times, personal records — and the user's routines, weight, height) — Collected, Not shared, Required for app's core functionality, TLS, Deletable ✅
   > Do **not** tick distance, heart rate or active calories here. As of
   > 1.0.15 the app requests none of them, and a Data Safety form that
   > claims more than the manifest requests is itself a policy violation.
 
 #### App activity
-- ☑️ **App interactions** (Firebase Analytics events: check-in completed, screen views) — Collected, Not shared, Optional, TLS, **Cannot request deletion** (aggregated)
+- ☑️ **App interactions** (Firebase Analytics events since 1.5.0: onboarding_complete, check_in_complete, freeze_used, plus automatic screen views; no health values, no free text) — Collected, Not shared, Optional (Profile → Privacy switch), TLS, **Cannot request deletion** (aggregated)
 - ☑️ **In-app search history** (since 1.3.0: food search text and looked-up barcodes, sent to Open Food Facts to fetch results) — Collected, **Processed ephemerally** ✅ (Fernday stores no search history; only foods the user logs), Not shared (user-initiated lookup the user expects to go to the food database), Optional, Purpose: App functionality, TLS
 
 #### App info and performance
-- ☑️ **Crash logs** — Collected, Not shared, Optional, TLS, Cannot request deletion (aggregated)
+- ☑️ **Crash logs** — Collected, Not shared, Optional (same Profile → Privacy switch), TLS, Cannot request deletion (aggregated)
 - ☑️ **Diagnostics** (device model, OS version) — Collected, Not shared, Optional, TLS, Cannot request deletion
 
 #### Device or other IDs
@@ -216,7 +216,7 @@ and the daily wellness score.
 > Health Connect inputs to the 0–100 wellness score saved with each daily
 > check-in (steps contribute up to 20 points, scaled against the user's own
 > daily step goal), and it is written into the check-in record so the Insights
-> screen can chart the week. Read window: local midnight → now. Without
+> screen can chart the week. Read window: the Fernday day, 04:00 local → now (04:00 → 04:00 for a finished day; yesterday's window when the user checks in for yesterday before noon), aggregated so a phone and a watch counting the same steps aren't added twice. Without
 > this permission the step card is empty and the user must type their
 > step count by hand on the check-in screen.
 
@@ -226,8 +226,8 @@ and the daily wellness score.
 > figure is the second Health Connect input to the wellness score (sleep
 > contributes up to 20 points, scaled against the user's own sleep goal) and
 > is stored with the check-in for the weekly trend; when it is available the
-> check-in skips its manual sleep question. Read window: yesterday
-> 18:00 local → now, with sessions clipped to the window edges so an
+> check-in skips its manual sleep question. Read window: the previous
+> day's 18:00 local → 18:00 (or → now before 18:00), with sessions clipped to the window edges so an
 > overnight session is not double-counted; the late start keeps the
 > feature correct for night-shift workers and late risers. Without this
 > permission the sleep card is empty and the user must enter sleep hours
@@ -270,10 +270,12 @@ distance and active calories were removed in version 1.0.15.
   can revoke any permission at any time in Health Connect.
 
 ### In-app rationale (what a reviewer will see)
-On first launch, before the system Health Connect sheet appears, the app
-shows its own dialog naming each data type and what it is used for
-(`HealthConnectRationaleDialog` in `MainActivity.kt`, driven by
-`HealthConnectManager.permissionRationales`). Manifest, rationale dialog
+Since 1.5.0 the ask is a step of onboarding: before the system Health
+Connect sheet appears, the "Fill in steps and sleep" step names each data
+type and what it is used for (`StepHealth` in `OnboardingScreen.kt`), and
+the Home connect card opens the same explanation as a dialog
+(`HealthConnectRationaleDialog` in `MainActivity.kt`). Both are driven by
+`HealthConnectManager.permissionRationales`. Manifest, rationale dialog
 and this declaration are all kept in sync with that one list.
 
 The exercise write is asked separately and in context: Move tab → settings
@@ -611,3 +613,42 @@ again, hence 23.
       page now says Fernday.
 - [ ] Production: create the release from the 1.4.2 bundle and send it
       for review together with the listing and declaration changes.
+
+## 18. Release 1.5.0 (versionCode 24) — trust the streak, meet your fern
+
+**What changes for users.** A Fernday day now runs 04:00 → 04:00; the
+check-in can be done any time of day (a second one edits it) and, until
+noon, for yesterday. The streak is derived from check-ins, with a streak
+freeze earned every 7 days in a row (max 2) and a 21:30 heads-up when a
+streak is about to end. A procedurally drawn fern is the new streak visual.
+Onboarding asks for focus areas, daily targets and reminder times, then
+explains notifications and Health Connect before asking. Health conditions
+are no longer collected and the copies synced by ≤ 1.4.2 are deleted from
+Firestore. Analytics and crash reports can be switched off in Profile.
+
+**No new permissions.** The merged manifest must list exactly 1.4.2's
+permissions (check with the command in `docs/ROADMAP.md` → Verification).
+
+**Before submitting — all in the same submission:**
+
+- [ ] Build the signed AAB for 1.5.0 (24); upload to Internal testing and
+      run the upgrade check from `docs/ROADMAP.md` on a device with 1.4.2.
+- [ ] Data safety (§5): Health info no longer includes health conditions;
+      App interactions lists the three real events; both App interactions
+      and Crash logs are **Optional** (the Profile → Privacy switch).
+- [ ] Health apps declaration (§7): re-paste the Steps and Sleep texts (new
+      read windows) and the in-app rationale paragraph (now an onboarding
+      step). **Re-record the demo video with 1.5.0**: onboarding's "Fill in
+      steps and sleep" step → system sheet → dashboard showing the values.
+- [ ] Retire old bundles still on testing tracks that declare the removed
+      heart rate, distance or active-calories permissions, so the
+      declaration's permission list matches.
+- [ ] Privacy policy: publish the updated `docs/privacy/index.html`
+      (last updated 2026-11-03).
+- [ ] Main store listing: full description from `STORE_LISTING.md`
+      (fern, 4 AM day, catch-up until noon, streak freezes, analytics
+      switch). Screenshots can stay until the 1.6.0 set with the fern.
+- [ ] Release notes, e.g.: "Meet your fern: it grows with every check-in.
+      Check in any time — a day now runs until 4 AM, and you can catch up on
+      yesterday until noon. Every 7 days in a row earns a streak freeze.
+      Clearer reminders, set up your way."

@@ -38,6 +38,10 @@ and see how you're really doing, with the data to back it up.
 
 WHAT YOU GET
 
+• A fern that grows with you
+  Every daily check-in grows your own fern, shaped by your days, with new
+  species to unlock. Miss a few days and it droops. It never dies.
+
 • Log as you go
   Water in one tap (or straight from a reminder with "+1 glass"), meals
   and activities whenever they happen. Your evening check-in fills itself
@@ -60,33 +64,30 @@ WHAT YOU GET
   and marks your personal records.
 
 • Smart dashboard
-  Today's steps and last night's sleep, read from Android Health Connect
-  (you grant each one separately), next to the water and mood you logged.
-  Steps and sleep also feed your wellness score, so you don't retype
-  numbers your phone already recorded. Health Connect is optional: skip it
-  and type them in by hand.
+  Steps and sleep from Android Health Connect (optional, each granted
+  separately) next to the water and mood you logged, feeding your score.
 
-• Save workouts to Health Connect (optional)
-  Off by default. Turn it on in Move settings and the workouts and
-  activities you log are added to Health Connect as exercise sessions, so
-  your other fitness apps see them too — type, name and time only.
+• Save workouts to Health Connect
+  Optional and off by default: type, name and time only, so your other
+  fitness apps see them too.
 
 • Reliable reminders
-  Water, movement, check-in and wind-down nudges on exact alarms, so a
-  6:00 PM reminder fires at 6:00 PM. Turn each one on or off, or change
-  its time.
+  Water, movement, check-in and wind-down nudges at the minute you set,
+  plus an evening heads-up before a streak ends. Each one is yours to change.
 
 • Insights and streaks
   Your wellness trend, weekly mood, averages, and current and longest
-  streak. The day ends at 6 PM, so a late check-in still keeps your streak.
+  streak. A day runs until 4 AM, missed check-ins can be made up until noon
+  the next day, and every 7 days in a row earns a streak freeze.
 
 • Offline-first
-  Everything works without a connection. Your logs sync anonymously to our
-  cloud database when you're back online.
+  Everything works without a connection. A one-way copy of your logs is
+  kept under an anonymous ID; restoring it on a new phone isn't available yet.
 
 PRIVACY THAT MATCHES THE MARKETING
 
-• No ads. No trackers. No data sold to anyone.
+• No ads. No data sold to anyone.
+• Anonymous usage and crash reports, which you can turn off in Profile.
 • Health Connect readings stay on your device. Only daily summaries (e.g.
   "12 345 steps today") leave the phone.
 • Food searches and scanned barcodes go to Open Food Facts to look them
@@ -117,10 +118,7 @@ PERMISSIONS WE WILL NEVER ASK FOR
 
 REQUIREMENTS
 
-• Android 8.0 or higher.
-• Health Connect (free, by Google) to fill in steps and sleep
-  automatically or to save workouts. Optional — everything else works
-  without it.
+• Android 8.0 or higher. Health Connect (free, by Google) is optional.
 
 Fernday is not a medical device. It does not diagnose, treat, or prevent
 any condition, and calorie targets are estimates, not medical advice. If
@@ -129,7 +127,7 @@ you have a health concern, see a clinician.
 — Built by DeltaPKR. Feedback: deltapkr.developer@gmail.com
 ```
 
-(3843 / 4000 chars)
+(3844 / 4000 chars, counted with newlines)
 
 > Up to 1.4.0 this said a reinstall or new phone gets your history back.
 > It doesn't: Firestore sync is push-only, with no restore. Don't claim it

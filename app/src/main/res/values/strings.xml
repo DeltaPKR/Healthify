@@ -9,5 +9,13 @@
     <string name="channel_checkin_name">Daily check-in</string>
     <string name="channel_checkin_desc">Reminder to log how your day went.</string>
     <string name="channel_streak_name">Streak updates</string>
-    <string name="channel_streak_desc">Milestones and streak protection alerts.</string>
+    <string name="channel_streak_desc">A heads-up in the evening when your streak is about to end.</string>
+
+    <!-- Launcher shortcuts (long-press the app icon) -->
+    <string name="shortcut_checkin_short">Check in</string>
+    <string name="shortcut_checkin_long">Daily check-in</string>
+    <string name="shortcut_water_short">+1 glass</string>
+    <string name="shortcut_water_long">Log a glass of water</string>
+    <string name="shortcut_workout_short">Workout</string>
+    <string name="shortcut_workout_long">Start or resume a workout</string>
 </resources>

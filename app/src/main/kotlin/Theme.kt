@@ -63,7 +63,7 @@ enum class TimeOfDay {
             in 17..20 -> EVENING
             else      -> NIGHT
         }
-        fun now(): TimeOfDay = from(java.time.LocalTime.now().hour)
+        fun now(): TimeOfDay = from(com.healthify.app.time.DayClock.localTime().hour)
     }
 }
 

@@ -80,15 +80,25 @@
           calls installSplashScreen() so the Activity swaps to Theme.Healthify
           (the postSplashScreenTheme) as soon as the first frame is ready.
         -->
+        <!--
+          singleTop: notification, shortcut and widget taps (DeepLinks) reach
+          the running activity through onNewIntent instead of stacking a
+          second copy, so an open workout survives a reminder tap.
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Long-press launcher shortcuts: Check in, +1 glass, Workout. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- ── Health Connect: privacy policy link ─────────────────────── -->
@@ -177,11 +187,19 @@
             android:enabled="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- ── Streak heads-up (21:30, only when today isn't checked in) ── -->
+        <!-- Explicit PendingIntent from AlarmManager; not exported. -->
+        <receiver
+            android:name=".notifications.StreakAlarmReceiver"
+            android:exported="false" />
 
     </application>
 </manifest>

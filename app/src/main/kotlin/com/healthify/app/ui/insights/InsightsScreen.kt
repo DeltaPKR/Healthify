@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.sp
 import com.healthify.app.data.db.CheckInEntity
 import com.healthify.app.data.db.UserEntity
 import com.healthify.app.data.repository.AppRepository
-import com.healthify.app.streak.StreakManager
+import com.healthify.app.insights.InsightsMath
+import com.healthify.app.streak.StreakMath
+import com.healthify.app.time.DayClock
 import com.healthify.app.ui.theme.*
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -75,26 +77,31 @@ fun InsightsScreen(repo: AppRepository, onBack: () -> Unit) {
             return@Scaffold
         }
 
-        // "Past 7 entries" — most recent 7 rows regardless of how spread out.
-        val checkIns = remember(all) { all.take(7) }
-        val previous = remember(all) { all.drop(7).take(7) }
-        val trend    = remember(all) { all.take(14).reversed() }
+        // Real date windows: the last 7 days vs the 7 before, however many
+        // check-ins they hold. The trend plots the last 14 days, or the
+        // last 14 check-ins when the user hasn't checked in lately.
+        val today    = DayClock.today()
+        val checkIns = remember(all, today) { InsightsMath.window(all, today.minusDays(6), today) }
+        val previous = remember(all, today) { InsightsMath.window(all, today.minusDays(13), today.minusDays(7)) }
+        val trend    = remember(all, today) {
+            InsightsMath.window(all, today.minusDays(13), today).sortedBy { it.date }
+                .takeIf { it.size >= 2 } ?: all.take(14).reversed()
+        }
+        val recent   = remember(all) { all.take(7) }
 
         // Current Mon..Sun window for the weekly mood strip.
-        val weekCheckIns = remember(all) {
-            val monday = LocalDate.now().with(DayOfWeek.MONDAY)
-            val iso = DateTimeFormatter.ISO_LOCAL_DATE
-            val from = monday.format(iso)
-            val to   = monday.plusDays(6).format(iso)
-            all.filter { it.date in from..to }
+        val weekCheckIns = remember(all, today) {
+            val monday = today.with(DayOfWeek.MONDAY)
+            InsightsMath.window(all, monday, monday.plusDays(6))
         }
 
-        val avgScore = checkIns.map { it.wellnessScore }.average().toFloat()
-        val prevAvg  = previous.takeIf { it.isNotEmpty() }?.map { it.wellnessScore }?.average()?.toFloat()
-        val avgSteps = checkIns.map { it.steps }.average().let { if (it.isNaN()) 0 else it.toInt() }
-        val avgWater = checkIns.map { it.waterGlasses }.average().let { if (it.isNaN()) 0.0 else it }
-        val avgSleep = checkIns.map { it.sleepHours.toDouble() }.average().let { if (it.isNaN()) 0.0 else it }
-        val bestDay  = checkIns.maxByOrNull { it.wellnessScore }
+        val week     = InsightsMath.stats(checkIns)
+        val avgScore = week.avgScore ?: 0f
+        val prevAvg  = InsightsMath.stats(previous).avgScore
+        val avgSteps = week.avgSteps ?: 0
+        val avgWater = week.avgWater ?: 0.0
+        val avgSleep = week.avgSleep ?: 0.0
+        val bestDay  = (checkIns.ifEmpty { recent }).maxByOrNull { it.wellnessScore }
 
         Column(
             Modifier
@@ -104,7 +111,7 @@ fun InsightsScreen(repo: AppRepository, onBack: () -> Unit) {
                 .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            TrendCard(trend, avgScore, prevAvg, Modifier.staggeredEnter(0))
+            TrendCard(trend, avgScore, prevAvg, week.count, Modifier.staggeredEnter(0))
 
             // Four across normally; 2 × 2 at large font scales.
             val stats = listOf(
@@ -142,7 +149,7 @@ fun InsightsScreen(repo: AppRepository, onBack: () -> Unit) {
                 color = TextMuted,
                 modifier = Modifier.padding(start = 4.dp, top = 4.dp)
             )
-            checkIns.forEachIndexed { i, ci -> RecentRow(ci, Modifier.staggeredEnter(6 + i)) }
+            recent.forEachIndexed { i, ci -> RecentRow(ci, Modifier.staggeredEnter(6 + i)) }
 
             Spacer(Modifier.height(LocalBottomBarClearance.current + 8.dp))
         }
@@ -162,7 +169,7 @@ private fun scoreColor(score: Int): Color = when {
 
 private fun friendlyDate(iso: String, pattern: String = "EEE, MMM d"): String {
     val d = runCatching { LocalDate.parse(iso) }.getOrNull() ?: return iso
-    val today = LocalDate.now()
+    val today = DayClock.today()
     return when (d) {
         today              -> "Today"
         today.minusDays(1) -> "Yesterday"
@@ -172,7 +179,7 @@ private fun friendlyDate(iso: String, pattern: String = "EEE, MMM d"): String {
 
 // ── Wellness trend ───────────────────────────────────────────────────────────
 @Composable
-private fun TrendCard(points: List<CheckInEntity>, avg: Float, prevAvg: Float?, modifier: Modifier = Modifier) {
+private fun TrendCard(points: List<CheckInEntity>, avg: Float, prevAvg: Float?, count: Int, modifier: Modifier = Modifier) {
     val shown by rememberCountUp(avg.roundToInt(), durationMs = 1100, delayMs = 200)
     GlassCard(modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp)) {
@@ -186,7 +193,7 @@ private fun TrendCard(points: List<CheckInEntity>, avg: Float, prevAvg: Float?, 
                             color = TextPrimary
                         )
                         Text(
-                            " avg · last ${minOf(7, points.size)}",
+                            if (count > 0) " avg · last 7 days ($count)" else " · no check-ins in 7 days",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextMuted,
                             modifier = Modifier.padding(bottom = 8.dp)
@@ -354,7 +361,7 @@ private fun StreakCard(u: UserEntity, totalCheckIns: Int, modifier: Modifier = M
     }
     GlassCard(modifier.fillMaxWidth(), tint = accent) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            FlameBadge(StreakManager.badge(u.currentStreak), accent, lively = u.currentStreak > 0)
+            FlameBadge(StreakMath.badge(u.currentStreak), accent, lively = u.currentStreak > 0)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Bottom) {
@@ -553,7 +560,7 @@ private fun moodEmoji(score: Int): String =
  */
 @Composable
 private fun WeekMoodStrip(weekCheckIns: List<CheckInEntity>) {
-    val today  = LocalDate.now()
+    val today  = DayClock.today()
     val monday = today.with(DayOfWeek.MONDAY)
     val isoFmt = DateTimeFormatter.ISO_LOCAL_DATE
     val byDate = weekCheckIns.associateBy { it.date }

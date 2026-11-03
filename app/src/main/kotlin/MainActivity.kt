@@ -67,6 +67,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import com.healthify.app.logs.LogSource
+import com.healthify.app.nav.Dest
+import com.healthify.app.nav.NavRequests
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -125,17 +137,20 @@ import com.healthify.app.ui.theme.rememberReducedMotion
 // per install for each. If the user dismisses or denies the prompt, we
 // respect that and never ask again from within the app — they can
 // always grant later from system settings or the Health Connect app.
-// Re-prompting on every cold launch (the previous behaviour) was
-// reported as intrusive by testers, and the standard pattern for
-// optional integrations is one ask at first launch.
-private const val KEY_NOTIF_PERM_ASKED = "notif_perm_asked"
-private const val KEY_HC_PERMS_ASKED   = "hc_perms_asked"
+// Re-prompting on every cold launch was reported as intrusive by
+// testers. Since 1.5.0 the asks live in onboarding, each behind its own
+// explanation; Home only offers them again through its cards.
+internal const val KEY_NOTIF_PERM_ASKED = "notif_perm_asked"
+internal const val KEY_HC_PERMS_ASKED   = "hc_perms_asked"
+internal const val KEY_FERN_INTRO_SEEN  = "fern_intro_seen"
+private const val KEY_REMINDERS_CARD_SNOOZED_UNTIL = "reminders_card_snoozed_until"
+private const val REMINDERS_CARD_SNOOZE_MS = 14L * 24 * 60 * 60 * 1000
 
 // ── Navigation routes ────────────────────────────────────────────────────────
 object Routes {
     const val ONBOARDING = "onboarding"
     const val MAIN       = "main"
-    const val CHECK_IN   = "checkin"
+    const val CHECK_IN   = "checkin?day={day}"                 // day: ISO date, only yesterday during grace
     const val PROFILE    = "profile"     // opened from the Home avatar
     const val REMINDERS  = "reminders"   // opened from Profile
     const val FOOD_ADD   = "food_add/{mealType}/{date}"   // search / scan into one meal slot
@@ -149,6 +164,7 @@ object Routes {
     /** savedStateHandle key the library (pick mode) returns its selection under. */
     const val PICKED = "picked_exercises"
 
+    fun checkIn(day: String? = null) = if (day == null) "checkin" else "checkin?day=$day"
     fun foodAdd(type: MealType, date: String) = "food_add/${type.key}/$date"
     fun routine(ref: String) = "routine/${Uri.encode(ref)}"
     fun routineEdit(target: String) = "routine_edit/${Uri.encode(target)}"
@@ -180,6 +196,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
+        // A notification, shortcut or widget tap names where to land.
+        if (savedInstanceState == null) NavRequests.offer(intent)
         setContent {
             HealthifyTheme {
                 CompositionLocalProvider(LocalReducedMotion provides rememberReducedMotion()) {
@@ -190,6 +208,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // singleTop: taps while the app is open arrive here instead of a new activity.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        NavRequests.offer(intent)
     }
 }
 
@@ -222,6 +247,47 @@ fun HealthifyNavGraph() {
     // Unit system and calorie setting for the pushed workout screens.
     val user by repo.getUser().collectAsState(initial = null)
 
+    // Deep links (notifications, shortcuts). Ignored until onboarding is done.
+    // Collected, not keyed on the request: take() clears it, and an effect
+    // keyed on it was cancelled by that very change, so a branch that
+    // suspends first (the workout lookup) never navigated on a cold start.
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) {
+        NavRequests.pending.filterNotNull().collect {
+            if (repo.getUserOnce()?.onboardingComplete != true) {
+                NavRequests.take()
+                return@collect
+            }
+            when (val dest = NavRequests.take() ?: return@collect) {
+                Dest.CHECK_IN -> navController.navigate(Routes.checkIn()) { launchSingleTop = true }
+                Dest.CHECK_IN_YESTERDAY -> {
+                    val day = if (DayClock.graceOpen()) DayClock.iso(DayClock.today().minusDays(1)) else null
+                    navController.navigate(Routes.checkIn(day)) { launchSingleTop = true }
+                }
+                Dest.REMINDERS -> navController.navigate(Routes.REMINDERS) { launchSingleTop = true }
+                Dest.WATER_ADD -> {
+                    val total = app.logRepository.changeWater(1, LogSource.SHORTCUT)
+                    val goal = (repo.getUserOnce()?.waterGoalGlasses ?: 8).coerceAtLeast(1)
+                    Toast.makeText(ctx, "💧 $total of $goal glasses today", Toast.LENGTH_SHORT).show()
+                }
+                Dest.WORKOUT_START -> {
+                    val active = app.workoutRepository.activeSessionFlow().first()
+                    if (active != null) navController.navigate(Routes.workout(active.id)) { launchSingleTop = true }
+                    else { navController.popBackStack(Routes.MAIN, inclusive = false); NavRequests.tab.value = TAB_MOVE }
+                }
+                Dest.HOME, Dest.FOOD, Dest.MOVE, Dest.INSIGHTS -> {
+                    navController.popBackStack(Routes.MAIN, inclusive = false)
+                    NavRequests.tab.value = when (dest) {
+                        Dest.FOOD -> TAB_FOOD
+                        Dest.MOVE -> TAB_MOVE
+                        Dest.INSIGHTS -> TAB_INSIGHTS
+                        else -> TAB_HOME
+                    }
+                }
+            }
+        }
+    }
+
     NavHost(
         navController    = navController,
         startDestination = startRoute,
@@ -230,10 +296,11 @@ fun HealthifyNavGraph() {
     ) {
         composable(Routes.ONBOARDING) {
             val vm: OnboardingViewModel = viewModel(
-                factory = OnboardingViewModel.Factory(repo)
+                factory = OnboardingViewModel.Factory(repo, app, app.healthConnectManager)
             )
             OnboardingScreen(
                 viewModel  = vm,
+                hc         = app.healthConnectManager,
                 onComplete = {
                     navController.navigate(Routes.MAIN) {
                         popUpTo(Routes.ONBOARDING) { inclusive = true }
@@ -249,13 +316,16 @@ fun HealthifyNavGraph() {
         // Check-in rises from the bottom like a sheet and sinks back on close.
         composable(
             Routes.CHECK_IN,
+            arguments = listOf(navArgument("day") { type = NavType.StringType; nullable = true; defaultValue = null }),
             enterTransition  = { slideInVertically(tween(420, easing = EaseOutCubic)) { it / 5 } + fadeIn(tween(320)) },
             popExitTransition = { slideOutVertically(tween(300)) { it / 5 } + fadeOut(tween(260)) }
-        ) {
+        ) { entry ->
             CheckInScreen(
                 repo          = repo,
                 logRepo       = app.logRepository,
                 healthConnect = app.healthConnectManager,
+                streakRepo    = app.streakRepository,
+                day           = entry.arguments?.getString("day"),
                 onComplete    = { navController.popBackStack() },
                 onBack        = { navController.popBackStack() }
             )
@@ -434,12 +504,13 @@ private fun MainTabs(navController: NavHostController) {
     val repo = app.repository
 
     // Same owner + factory as DashboardPage, so this is the same instance —
-    // the nav's check-in orb reads cooldown state from it.
+    // the nav's check-in orb reads whether today is checked in from it.
     val dashVm: DashboardViewModel = viewModel(
         factory = DashboardViewModel.Factory(
             repo                 = repo,
             logRepo              = app.logRepository,
-            healthConnectManager = app.healthConnectManager
+            healthConnectManager = app.healthConnectManager,
+            streakRepo           = app.streakRepository
         )
     )
 
@@ -451,6 +522,14 @@ private fun MainTabs(navController: NavHostController) {
     // they drive the pager state via its own gesture handling.)
     fun goTo(page: Int) {
         scope.launch { pagerState.scrollToPage(page) }
+    }
+
+    // A deep link asked for a tab (notification, shortcut). Collected for
+    // the same reason as the deep links above.
+    LaunchedEffect(Unit) {
+        NavRequests.tab.filterNotNull().collect {
+            NavRequests.takeTab()?.let { pagerState.scrollToPage(it) }
+        }
     }
 
     // Two-tier touch slop tuned for an Instagram-style direction lock.
@@ -496,7 +575,8 @@ private fun MainTabs(navController: NavHostController) {
                     when (page) {
                         TAB_HOME     -> DashboardPage(
                             vm                = dashVm,
-                            onNavigateCheckIn = { navController.navigate(Routes.CHECK_IN) },
+                            onNavigateCheckIn = { navController.navigate(Routes.checkIn()) },
+                            onCheckInYesterday = { navController.navigate(Routes.checkIn(DayClock.iso(DayClock.today().minusDays(1)))) },
                             onNavigateProfile = { navController.navigate(Routes.PROFILE) }
                         )
                         TAB_FOOD     -> FoodScreen(
@@ -536,7 +616,7 @@ private fun MainTabs(navController: NavHostController) {
             ready           = dashVm.uiState.loaded,
             onHome          = { goTo(TAB_HOME) },
             onFood          = { goTo(TAB_FOOD) },
-            onCheckIn       = { navController.navigate(Routes.CHECK_IN) },
+            onCheckIn       = { navController.navigate(Routes.checkIn()) },
             onMove          = { goTo(TAB_MOVE) },
             onInsights      = { goTo(TAB_INSIGHTS) },
             modifier        = Modifier
@@ -550,59 +630,46 @@ private fun MainTabs(navController: NavHostController) {
 private fun DashboardPage(
     vm: DashboardViewModel,
     onNavigateCheckIn: () -> Unit,
+    onCheckInYesterday: () -> Unit,
     onNavigateProfile: () -> Unit
 ) {
     val app = HealthifyApp.instance
 
-    // ── Health Connect & notification permission flow ─────────────────────
-    // Both permissions are requested exactly once per install, on the
-    // first launch where they are missing. SharedPreferences flags
-    // (KEY_NOTIF_PERM_ASKED, KEY_HC_PERMS_ASKED) persist the "we have
-    // asked" state across cold restarts so a user who dismissed either
-    // prompt is not re-prompted on every launch. Once the perms ARE
-    // granted, the launcher's gate (`hasAllPermissions()` / runtime
-    // perm check) short-circuits and nothing fires regardless.
+    // ── Permissions: asked where they make sense, never on arrival ────────
+    // 1.5.0 moved the notification and Health Connect asks into onboarding,
+    // each behind its own explanation. Home only offers them again: the
+    // Health Connect card (whenever it's installed but not connected) and a
+    // "Turn on reminders" card while the app's notifications are blocked.
     val hc = app.healthConnectManager
     val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences(HealthifyApp.PREFS_FILE, Context.MODE_PRIVATE) }
     val permLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract()
     ) {
         vm.load()
     }
+
+    var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(ctx).areNotificationsEnabled()) }
+    var remindersSnoozedUntil by remember { mutableLongStateOf(prefs.getLong(KEY_REMINDERS_CARD_SNOOZED_UNTIL, 0L)) }
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { /* nothing extra to do; channels are already created */ }
+    ) { notificationsOn = NotificationManagerCompat.from(ctx).areNotificationsEnabled() }
+    // Back from system settings: re-check.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsOn = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // Health Connect policy requires the user to understand WHY each data
     // type is read before the system permission sheet appears. We show our
     // own rationale first; the sheet is only launched if they tap Continue.
     var showHcRationale by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        val prefs = ctx.getSharedPreferences("healthify_prefs", Context.MODE_PRIVATE)
-
-        // Notifications: Android 13+ requires runtime permission.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val notifGranted = ContextCompat.checkSelfPermission(
-                ctx, Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            val notifAsked = prefs.getBoolean(KEY_NOTIF_PERM_ASKED, false)
-            if (!notifGranted && !notifAsked) {
-                prefs.edit().putBoolean(KEY_NOTIF_PERM_ASKED, true).apply()
-                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-
-        // Health Connect: ask once per install. The flag is flipped to
-        // true BEFORE the rationale is shown so that a failure mid-flight
-        // (e.g. the HC module changing state) can't loop into re-asking on
-        // every subsequent recomposition or cold start.
-        val hcAsked = prefs.getBoolean(KEY_HC_PERMS_ASKED, false)
-        if (!hcAsked && hc.isAvailable && !hc.hasAllPermissions()) {
-            prefs.edit().putBoolean(KEY_HC_PERMS_ASKED, true).apply()
-            showHcRationale = true
-        }
-    }
 
     if (showHcRationale) {
         HealthConnectRationaleDialog(
@@ -615,13 +682,42 @@ private fun DashboardPage(
         )
     }
 
+    var fernIntroSeen by remember { mutableStateOf(prefs.getBoolean(KEY_FERN_INTRO_SEEN, false)) }
+    val hasCheckIns = (vm.uiState.streak?.checkIns?.isNotEmpty()) == true
+
     DashboardScreen(
         viewModel               = vm,
         onNavigateCheckIn       = onNavigateCheckIn,
+        onCheckInYesterday      = onCheckInYesterday,
         onNavigateProfile       = onNavigateProfile,
-        // Re-opens the same rationale the first-launch flow shows, so a user
-        // who tapped "Not now" (or never saw it) can still connect later.
-        onConnectHealthConnect  = { showHcRationale = true }
+        // Re-opens the same rationale onboarding shows, so a user who tapped
+        // "Not now" (or never saw it) can still connect later.
+        onConnectHealthConnect  = { showHcRationale = true },
+        remindersOff            = !notificationsOn && System.currentTimeMillis() > remindersSnoozedUntil,
+        onTurnOnReminders       = {
+            val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (!granted && !prefs.getBoolean(KEY_NOTIF_PERM_ASKED, false)) {
+                prefs.edit().putBoolean(KEY_NOTIF_PERM_ASKED, true).apply()
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                // Asked before (or blocked in settings): only settings can turn it on.
+                ctx.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        },
+        onDismissReminders      = {
+            remindersSnoozedUntil = System.currentTimeMillis() + REMINDERS_CARD_SNOOZE_MS
+            prefs.edit().putLong(KEY_REMINDERS_CARD_SNOOZED_UNTIL, remindersSnoozedUntil).apply()
+        },
+        showFernIntro           = !fernIntroSeen && hasCheckIns,
+        onFernIntroSeen         = {
+            fernIntroSeen = true
+            prefs.edit().putBoolean(KEY_FERN_INTRO_SEEN, true).apply()
+        }
     )
 }
 

@@ -49,16 +49,20 @@ import com.healthify.app.firebase.FirebaseSync
 import com.healthify.app.health.HealthConnectManager
 import com.healthify.app.logs.LogSource
 import com.healthify.app.logs.MealQuality
-import com.healthify.app.notifications.NotificationScheduler
+import com.healthify.app.analytics.Analytics
+import com.healthify.app.analytics.Event
 import com.healthify.app.score.HealthScore
-import com.healthify.app.streak.StreakManager
+import com.healthify.app.streak.StreakMath
+import com.healthify.app.streak.StreakRepository
+import com.healthify.app.streak.StreakStatus
 import com.healthify.app.time.DayClock
-import com.healthify.app.ui.dashboard.CountdownRing
+import com.healthify.app.time.WellnessDay
 import com.healthify.app.ui.theme.*
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
@@ -85,16 +89,33 @@ private val FOODS = listOf(
     Food("skip", "😕", "Skipped")
 )
 
+/**
+ * The daily check-in for one wellness day: today, or — while its grace is
+ * open (until noon) — yesterday, when [day] names it. A day that already
+ * has a check-in opens prefilled, and saving replaces it.
+ */
 @Composable
 fun CheckInScreen(
     repo: AppRepository,
     logRepo: LogRepository,
     healthConnect: HealthConnectManager,
+    streakRepo: StreakRepository,
+    day: String? = null,
     onComplete: () -> Unit,
     onBack: () -> Unit
 ) {
     val scope   = rememberCoroutineScope()
     val haptics = rememberHaptics()
+    // Only today, or yesterday while it can still be checked in.
+    val target = remember {
+        WellnessDay.checkInDay(
+            requested = day?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+            today     = DayClock.today(),
+            graceOpen = DayClock.graceOpen()
+        )
+    }
+    val targetIso = DayClock.iso(target)
+    val isLate = target != DayClock.today()
     // Tracked by key, not index: the question list can change when the
     // Health Connect probe returns, and the user must stay where they are.
     var current by remember { mutableStateOf(Question.MOOD) }
@@ -117,26 +138,35 @@ fun CheckInScreen(
     var hcSleepHours    by remember { mutableStateOf(0f) }
     var needsManualSteps by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        val data = healthConnect.readAll()
+        val data = healthConnect.readFor(target)
         hcStepsToday    = data.stepsToday
-        hcSleepHours    = if (data.isAvailable) data.sleepLastNightHours else 0f
-        needsManualSteps = !data.isAvailable || data.stepsToday == 0
+        hcSleepHours    = if (data.sleepKnown) data.sleepLastNightHours else 0f
+        needsManualSteps = !data.stepsKnown
     }
     val sleepFromHc = hcSleepHours > 0f
 
-    // Pre-fill from what was logged through the day. Water edits here are a
-    // change to the log (applied on save), not a separate number; the food
-    // answer starts from the logged meals and can be overridden.
+    // Pre-fill from what was logged through the day, or from the saved
+    // check-in when this is an edit. Water edits here are a change to the
+    // log (applied on save), not a separate number; the food answer starts
+    // from the logged meals and can be overridden.
     var prefilled    by remember { mutableStateOf(false) }
+    var isEdit       by remember { mutableStateOf(false) }
     var loggedWater  by remember { mutableStateOf(0) }
     var loggedMeals  by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
-        val today = DayClock.todayIso()
-        loggedWater = logRepo.waterTotal(today)
+        loggedWater = logRepo.waterTotal(targetIso)
         water = loggedWater
-        val meals = logRepo.mealsFor(today)
+        val meals = logRepo.mealsFor(targetIso)
         loggedMeals = meals.size
         MealQuality.forDay(meals.map { it.quality })?.let { food = it.key }
+        repo.checkInFor(target)?.let { saved ->
+            isEdit = true
+            mood = saved.moodScore
+            if (saved.foodQuality.isNotEmpty()) food = saved.foodQuality
+            if (saved.sleepHours > 0f) sleepH = saved.sleepHours
+            rating = saved.dayRating
+            manualSteps = saved.steps
+        }
         prefilled = true
     }
 
@@ -158,32 +188,6 @@ fun CheckInScreen(
         ?: questions.indexOfFirst { it > current }
     val total = questions.size - 1          // SUMMARY isn't counted
 
-    // ── Cool-down state ────────────────────────────────────────────────────
-    var loadedCooldown by remember { mutableStateOf(false) }
-    var canCheckIn     by remember { mutableStateOf(true) }
-    var msRemaining    by remember { mutableStateOf(0L) }
-    var lastCheckInMs  by remember { mutableStateOf<Long?>(null) }
-
-    LaunchedEffect(Unit) {
-        val (can, ms) = repo.checkInCooldownStatus()
-        canCheckIn  = can
-        msRemaining = ms
-        lastCheckInMs = repo.lastCheckInTimestamp()
-        loadedCooldown = true
-    }
-    // Ticker to update remaining time live while locked
-    LaunchedEffect(canCheckIn, msRemaining) {
-        if (!canCheckIn && msRemaining > 0) {
-            while (msRemaining > 0) {
-                delay(1000L)
-                msRemaining = (msRemaining - 1000L).coerceAtLeast(0L)
-                if (msRemaining == 0L) canCheckIn = true
-            }
-        }
-    }
-
-    val context = LocalContext.current
-
     fun canProceed() = when (questions[step]) {
         Question.MOOD   -> mood >= 0
         Question.RATING -> rating > 0
@@ -193,27 +197,25 @@ fun CheckInScreen(
     fun save() {
         scope.launch {
             isSaving = true
-            val healthData = healthConnect.readAll()
+            val healthData = healthConnect.readFor(target)
             // Health Connect wins when it has data; otherwise what the user
             // entered — the same preference the dashboard applies, so the
             // score revealed below is exactly the one home shows next.
-            val effectiveSteps = if (healthData.isAvailable && healthData.stepsToday > 0)
-                healthData.stepsToday else manualSteps
-            val effectiveSleep = if (healthData.isAvailable && healthData.sleepLastNightHours > 0f)
-                healthData.sleepLastNightHours else sleepH
-            val today  = DayClock.todayIso()
-            val before = repo.getUserOnce()
+            val effectiveSteps = if (healthData.stepsKnown) healthData.stepsToday else manualSteps
+            val effectiveSleep = if (healthData.sleepKnown) healthData.sleepLastNightHours else sleepH
+            val profile = repo.getUserOnce()
+            val before = streakRepo.snapshot()
             // The water log is the source of truth: apply this answer to it
             // as a change, then store the log's total (which also counts any
             // glass added from a notification while this screen was open).
             // Uncancellable for the same reason as the save below.
             val waterTotal = withContext(NonCancellable) {
-                logRepo.changeWater(water - loggedWater, LogSource.CHECKIN, today)
+                logRepo.changeWater(water - loggedWater, LogSource.CHECKIN, targetIso)
             }
             // Store the sleep that was scored, so HealthScore.of(row)
             // reproduces this exact score later.
             val draft = CheckInEntity(
-                date          = today,
+                date          = targetIso,
                 moodScore     = mood,
                 waterGlasses  = waterTotal,
                 foodQuality   = food,
@@ -222,7 +224,7 @@ fun CheckInScreen(
                 steps         = effectiveSteps,
                 timestamp     = System.currentTimeMillis()
             )
-            val parts = HealthScore.parts(draft, effectiveSteps, effectiveSleep, before)
+            val parts = HealthScore.parts(draft, effectiveSteps, effectiveSleep, profile)
             val ci = draft.copy(wellnessScore = parts.sumOf { it.points }.coerceIn(0, 100))
 
             // The persistence work below MUST complete even if the user
@@ -232,26 +234,37 @@ fun CheckInScreen(
             // is silently lost. The Firebase calls inside also become
             // uncancellable, but they only `await()` queued writes that
             // Firestore will retry anyway, so the extra latency is OK.
-            val sr = withContext(NonCancellable) {
+            val after = withContext(NonCancellable) {
                 repo.saveCheckIn(ci)
                 FirebaseSync.syncCheckIn(ci)
-                val result = StreakManager.evaluate(repo)
-                if (NotificationScheduler.isMilestone(result.current)) {
-                    NotificationScheduler.notifyStreakMilestone(context, result.current)
-                }
-                FirebaseSync.pushStreakUpdate(streak = result.current, longest = result.longest)
-                result
+                streakRepo.refreshCache()
             }
+            val s = after.streak
+            val wasAlive = before.streak.alive
+            val grew = !isEdit && s.current > before.streak.current
+            Analytics.log(Event.CheckInComplete(late = isLate, edit = isEdit, streak = s.current))
             // Show the reward moment; "Done" (or back) returns to the
-            // dashboard, whose ON_RESUME reload picks up the new check-in.
+            // dashboard, which picks up the new check-in from Room.
             celebration = CelebrationData(
                 score          = ci.wellnessScore,
                 parts          = parts,
-                streak         = sr.current,
-                previousStreak = before?.currentStreak ?: 0,
-                isNewBest      = sr.current > 1 && sr.current > (before?.longestStreak ?: 0),
-                isHealthyDay   = sr.isHealthyToday,
-                isMilestone    = NotificationScheduler.isMilestone(sr.current)
+                streak         = s.current,
+                previousStreak = if (wasAlive) before.streak.current else 0,
+                isNewBest      = grew && s.current > 1 && s.current > before.streak.longest,
+                isHealthyDay   = HealthScore.isHealthyDay(ci, profile),
+                isMilestone    = grew && StreakMath.isMilestone(s.current),
+                fern           = after.fern,
+                lostStreak     = if (!isEdit && before.streak.status == StreakStatus.BROKEN) before.streak.lostStreak else 0,
+                bestBefore     = before.streak.longest,
+                earnedFreeze   = !isEdit && s.freezes > before.streak.freezes,
+                // Freezes the open gap was provisionally holding are now spent.
+                usedFreeze     = !isEdit && s.alive && before.streak.lastCheckIn
+                                     ?.let { last -> before.streak.bridged.any { it.isAfter(last) } } == true,
+                newSpecies     = (after.fern.unlocked - before.fern.unlocked).firstOrNull(),
+                grewStage      = !isEdit && after.fern.stage > before.fern.stage,
+                revived        = !isEdit && after.fern.reviving,
+                late           = isLate,
+                edit           = isEdit,
             )
             isSaving = false
         }
@@ -260,7 +273,6 @@ fun CheckInScreen(
     // ── Aurora tint follows the question (and the chosen mood) ─────────────
     val accent = when {
         celebration != null           -> Green
-        loadedCooldown && !canCheckIn -> Lavender
         else -> when (questions[step]) {
             Question.MOOD    -> MOODS.getOrNull(mood)?.color ?: Green
             Question.WATER   -> Sky
@@ -281,16 +293,6 @@ fun CheckInScreen(
 
     celebration?.let {
         CelebrationScreen(it, onDone = onComplete)
-        return
-    }
-
-    // ── Locked state: already checked in within the current window ────────
-    if (loadedCooldown && !canCheckIn) {
-        val progress = lastCheckInMs?.let {
-            val elapsed = (System.currentTimeMillis() - it).coerceAtLeast(0L)
-            elapsed.toFloat() / (elapsed + msRemaining).coerceAtLeast(1L)
-        } ?: 0f
-        CooldownScreen(msRemaining = msRemaining, progress = progress, onBack = onBack)
         return
     }
 
@@ -318,6 +320,18 @@ fun CheckInScreen(
                 color = TextMuted
             )
         }
+        if (isLate || isEdit) {
+            Text(
+                when {
+                    isLate && isEdit -> "Editing yesterday's check-in"
+                    isLate           -> "Checking in for yesterday"
+                    else             -> "Editing today's check-in"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = if (isLate) Sky else Lavender,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+        }
 
         // ── Question ─────────────────────────────────────────────────────
         AnimatedContent(
@@ -342,12 +356,12 @@ fun CheckInScreen(
                     .padding(horizontal = 24.dp, vertical = 8.dp)
             ) {
                 when (q) {
-                    Question.MOOD   -> QMood(n, mood) { mood = it }
-                    Question.WATER  -> QWater(n, water, waterGoal, loggedWater) { water = it }
+                    Question.MOOD   -> QMood(n, mood, isLate) { mood = it }
+                    Question.WATER  -> QWater(n, water, waterGoal, loggedWater, isLate) { water = it }
                     Question.FOOD   -> QFood(n, food, loggedMeals) { food = it }
                     Question.SLEEP  -> QSleep(n, sleepH, user?.sleepGoalHours ?: 8f) { sleepH = it }
-                    Question.RATING -> QRating(n, rating) { rating = it }
-                    Question.STEPS  -> QSteps(n, manualSteps, user?.stepGoal ?: 10_000) { manualSteps = it }
+                    Question.RATING -> QRating(n, rating, isLate) { rating = it }
+                    Question.STEPS  -> QSteps(n, manualSteps, user?.stepGoal ?: 10_000, isLate) { manualSteps = it }
                     Question.SUMMARY -> QSummary(
                         mood = mood, water = water, waterGoal = waterGoal, food = food,
                         sleep = if (sleepFromHc) hcSleepHours else sleepH,
@@ -372,7 +386,7 @@ fun CheckInScreen(
                 )
             } else {
                 GlowButton(
-                    text    = "Save check-in",
+                    text    = if (isEdit) "Save changes" else "Save check-in",
                     onClick = { haptics.confirm(); save() },
                     accent  = Green,
                     loading = isSaving
@@ -469,11 +483,11 @@ private fun RoundGlassButton(
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun QMood(n: Int, selected: Int, onSelect: (Int) -> Unit) {
+private fun QMood(n: Int, selected: Int, late: Boolean, onSelect: (Int) -> Unit) {
     val haptics = rememberHaptics()
     val current = MOODS.getOrNull(selected)
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        QHeader(n, current?.color ?: Green, "How are you feeling right now?")
+        QHeader(n, current?.color ?: Green, if (late) "How did you feel yesterday?" else "How are you feeling right now?")
         Spacer(Modifier.height(20.dp))
 
         // Big preview of the chosen face; pops in on every change. The glow
@@ -538,7 +552,7 @@ private fun QMood(n: Int, selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-private fun QWater(n: Int, value: Int, goal: Int, logged: Int, onValue: (Int) -> Unit) {
+private fun QWater(n: Int, value: Int, goal: Int, logged: Int, late: Boolean, onValue: (Int) -> Unit) {
     // Allow logging more than the goal — cap at goal+4 (or 12, whichever is larger).
     val maxValue = maxOf(goal + 4, 12)
     val haptics  = rememberHaptics()
@@ -552,9 +566,10 @@ private fun QWater(n: Int, value: Int, goal: Int, logged: Int, onValue: (Int) ->
     }
 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        val day = if (late) "yesterday" else "today"
         QHeader(
-            n, Sky, "How much water today?",
-            if (logged > 0) "You logged $logged ${if (logged == 1) "glass" else "glasses"} today. Adjust if you missed any."
+            n, Sky, "How much water $day?",
+            if (logged > 0) "You logged $logged ${if (logged == 1) "glass" else "glasses"} $day. Adjust if you missed any."
             else null
         )
         Spacer(Modifier.height(22.dp))
@@ -870,14 +885,15 @@ private fun NightSky(hours: Float, modifier: Modifier = Modifier, content: @Comp
 }
 
 @Composable
-private fun QRating(n: Int, selected: Int, onSelect: (Int) -> Unit) {
+private fun QRating(n: Int, selected: Int, late: Boolean, onSelect: (Int) -> Unit) {
     val haptics = rememberHaptics()
     val msgs = listOf(
         "", "Rough day. Tomorrow is a fresh start 🌱", "Tough but you showed up 💙",
         "Solid day! Small wins add up 💪", "Really good! Keep shining ✨", "Incredible day! 🌟"
     )
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        QHeader(n, Gold, "Rate your day so far", "Overall, how has today been?")
+        if (late) QHeader(n, Gold, "Rate yesterday", "Overall, how was it?")
+        else QHeader(n, Gold, "Rate your day so far", "Overall, how has today been?")
         Spacer(Modifier.height(44.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (1..5).forEach { n ->
@@ -937,10 +953,10 @@ private fun QRating(n: Int, selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-private fun QSteps(n: Int, value: Int, goal: Int, onValue: (Int) -> Unit) {
+private fun QSteps(n: Int, value: Int, goal: Int, late: Boolean, onValue: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         QHeader(
-            n, Green, "How many steps today?",
+            n, Green, if (late) "How many steps yesterday?" else "How many steps today?",
             "We couldn't read your step count automatically. Enter it manually, or leave it at 0."
         )
         Spacer(Modifier.height(28.dp))
@@ -1062,77 +1078,3 @@ private data class SummaryTile(
     val editStep: Question?
 )
 
-// ─────────────────────────────────────────────────────────────────────────────
-// COOL-DOWN SCREEN
-// ─────────────────────────────────────────────────────────────────────────────
-@Composable
-private fun CooldownScreen(msRemaining: Long, progress: Float, onBack: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .systemBarsPadding()
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            GlassIconButton(Icons.Rounded.Close, "Close", onBack)
-        }
-
-        // Centred when it fits, scrollable when it doesn't (large fonts). The
-        // scroll column spans the whole viewport so its clip edge can't cut
-        // through the ring's glow.
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .heightIn(min = maxHeight)
-                .padding(horizontal = 28.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Box(Modifier.size(230.dp).radialGlow(Lavender, alpha = 0.22f), contentAlignment = Alignment.Center) {
-                CountdownRing(progress, Lavender, Modifier.size(210.dp), strokeWidth = 10.dp) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("NEXT CHECK-IN", style = MaterialTheme.typography.labelSmall, color = Lavender)
-                        Spacer(Modifier.height(4.dp))
-                        // Countdown is 8 chars max ("99:59:59") — one line,
-                        // capped growth so 200% font scale stays inside the ring.
-                        Text(
-                            formatCountdown(msRemaining),
-                            style = MaterialTheme.typography.displayLarge.copy(fontSize = 36.sp.capped(1.15f)),
-                            color = TextPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(28.dp))
-            Text(
-                "You're checked in ✓",
-                style = MaterialTheme.typography.headlineMedium,
-                color = TextPrimary,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "Daily check-ins reset at 6 PM. We use today's data to update your stats and streak in the meantime.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextMuted,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(28.dp))
-            GlowButton("Back to dashboard", onBack, accent = Lavender)
-        }
-        }
-    }
-}
-
-private fun formatCountdown(ms: Long): String {
-    if (ms <= 0) return "00:00:00"
-    val total = ms / 1000
-    val h = total / 3600
-    val m = (total % 3600) / 60
-    val s = total % 60
-    return "%02d:%02d:%02d".format(h, m, s)
-}

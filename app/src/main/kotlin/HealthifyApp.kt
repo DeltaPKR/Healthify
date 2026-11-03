@@ -18,6 +18,10 @@ import com.healthify.app.health.HealthConnectManager
 import com.healthify.app.health.WorkoutHealthSync
 import com.healthify.app.notifications.NotificationChannels
 import com.healthify.app.notifications.NotificationScheduler
+import com.healthify.app.notifications.StreakAlarm
+import com.healthify.app.analytics.Analytics
+import com.healthify.app.data.db.ReminderKind
+import com.healthify.app.streak.StreakRepository
 import com.healthify.app.score.HealthScore
 import com.healthify.app.units.UnitsReview
 import com.healthify.app.workout.WorkoutRepository
@@ -66,6 +70,9 @@ class HealthifyApp : Application() {
 
     val workoutRepository by lazy { WorkoutRepository(this, database, appScope, workoutHealthSync) }
 
+    /** Streak and fern, derived from check-ins. */
+    val streakRepository by lazy { StreakRepository(this, database, appScope) }
+
     // ── Health Connect ───────────────────────────────────────────────────────
     val healthConnectManager by lazy { HealthConnectManager(this) }
 
@@ -76,29 +83,27 @@ class HealthifyApp : Application() {
         super.onCreate()
         _instance = this
 
-        // Crashlytics — disabled on debug builds so local crashes (which we'd
-        // see in logcat anyway) don't pollute the production crash dashboard.
-        // Toggling at runtime beats duplicating manifest entries per build type.
-        Firebase.crashlytics.setCrashlyticsCollectionEnabled(!BuildConfig.DEBUG)
+        // Before anything reads prefs or opens Room: a restored install can
+        // carry prefs that describe a database it doesn't have.
+        InstallState.reconcileRestoredPrefs(this)
+
+        // Analytics + Crashlytics follow the user's switch (Profile →
+        // Privacy); Crashlytics is also off on debug builds so local crashes
+        // don't pollute the production dashboard.
+        Analytics.applyConsent(this)
 
         // Create notification channels
         NotificationChannels.createAll(this)
 
         UnitsReview.init(this)
 
-        // Seed defaults + re-arm reminders in their own coroutine. The auth
-        // launch below can hang or fail (e.g. SHA-1 mismatch on a Play-served
-        // install) — if reminders waited on it, no alarms would ever fire on
-        // affected devices. AlarmManager.set... is idempotent per reminder
-        // id, so re-arming on every launch is safe.
-        //
-        // Seeding is one-shot per install (gated by KEY_DEFAULTS_SEEDED).
-        // Previously seedDefaultReminders() re-added defaults whenever the
-        // reminders table was empty, so deleting every reminder caused the
-        // full default set to reappear on the next launch — testers
-        // reported this as "the app silently re-creates notifications I
-        // already deleted". With the flag, an empty reminders table is a
-        // deliberate user choice we respect.
+        // Re-arm reminders in their own coroutine. The auth launch below can
+        // hang or fail (e.g. SHA-1 mismatch on a Play-served install) — if
+        // reminders waited on it, no alarms would ever fire on affected
+        // devices. AlarmManager.set... is idempotent per reminder id, so
+        // re-arming on every launch is safe. Since 1.5.0 nothing is seeded
+        // here: onboarding creates the reminders the user picked
+        // (ReminderSetup), and an empty table is the user's choice.
         appScope.launch {
             val prefs = getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
             // 1.0.0 scheduled reminders as periodic WorkManager jobs. Reminders
@@ -108,33 +113,23 @@ class HealthifyApp : Application() {
                 WorkManager.getInstance(this@HealthifyApp).cancelAllWork()
                 prefs.edit().putBoolean(KEY_LEGACY_WORK_CANCELLED, true).apply()
             }
-            val alreadySeeded = prefs.getBoolean(KEY_DEFAULTS_SEEDED, false)
-            if (!alreadySeeded) {
-                repository.seedDefaultReminders()
-                prefs.edit().putBoolean(KEY_DEFAULTS_SEEDED, true).apply()
-            }
-            // Cache the row id of the seeded Daily Check-in reminder so
-            // the rest of the app (ReminderReceiver suppression rule,
-            // NotificationsScreen edit-lock UI) can identify it by id —
-            // not by category and not by display label. This is the
-            // single source of truth that decouples the "skip notif if
-            // user already checked in" semantic from the broader
-            // "wellness" category. Before this fix any wellness-category
-            // reminder inherited that suppression by accident; the
-            // bedtime "Wind Down" default in particular went silent
-            // whenever the user checked in after 18:00 because its
-            // wellness tag was being read as "this IS the check-in
-            // nudge". Looking up by label here is a one-shot bootstrap
-            // step: once the id is cached, the label can be edited,
-            // translated, or detached without breaking anything.
-            if (prefs.getInt(KEY_CHECKIN_REMINDER_ID, -1) == -1) {
-                repository.findReminderByLabel(DAILY_CHECKIN_LABEL)?.let { row ->
-                    prefs.edit().putInt(KEY_CHECKIN_REMINDER_ID, row.id).apply()
+            // The check-in reminder is identified by reminders.kind (v6). The
+            // 5 → 6 migration guessed it by label; ≤ 1.4.2 cached the real row
+            // id in prefs, which wins once.
+            if (!prefs.getBoolean(KEY_KIND_BACKFILL_DONE, false)) {
+                val cached = prefs.getInt(KEY_CHECKIN_REMINDER_ID, -1)
+                if (cached > 0 && repository.getReminderById(cached) != null) {
+                    repository.assignReminderKind(cached, ReminderKind.CHECKIN)
                 }
+                prefs.edit().putBoolean(KEY_KIND_BACKFILL_DONE, true).apply()
             }
             repository.getEnabledReminders().forEach { reminder ->
                 NotificationScheduler.schedule(this@HealthifyApp, reminder)
             }
+            StreakAlarm.schedule(this@HealthifyApp)
+            // The streak is derived from check-ins; keep the users cache (and
+            // Firestore) in step, and give the fern its seed.
+            streakRepository.refreshCache()
             foodRepository.prune()
             // Health Connect writes that failed or were queued while it was
             // unavailable. Returns at once while the setting is off.
@@ -163,6 +158,13 @@ class HealthifyApp : Application() {
             // server acks, so a sequential loop would stall offline.
             rescored.forEach { ci -> launch { FirebaseSync.syncCheckIn(ci) } }
             repairedUser?.let { u -> launch { FirebaseSync.syncUser(u) } }
+            // 1.5.0 stopped collecting health conditions; remove the copy
+            // ≤ 1.4.2 uploaded. Retried every launch until it succeeds.
+            if (!prefs.getBoolean(KEY_CONDITIONS_PURGED, false)) launch {
+                if (FirebaseSync.deleteLegacyConditions()) {
+                    prefs.edit().putBoolean(KEY_CONDITIONS_PURGED, true).apply()
+                }
+            }
             // Tag crash reports with the anonymous Firebase UID so a single
             // user's crashes are de-duplicated server-side, without storing PII.
             Firebase.auth.currentUser?.uid?.let { Firebase.crashlytics.setUserId(it) }
@@ -179,23 +181,21 @@ class HealthifyApp : Application() {
         // check-in-reminder id directly via SharedPreferences, so the
         // constants need to be visible outside this class.
         const val PREFS_FILE                = "healthify_prefs"
+
+        // ≤ 1.4.2 cached the check-in reminder's row id here; read once by
+        // the reminders.kind backfill (see onCreate), never written again.
         const val KEY_CHECKIN_REMINDER_ID   = "checkin_reminder_id"
 
-        // Flag persisted in SharedPreferences so the default-reminders
-        // seed runs exactly once per install (see onCreate).
-        private const val KEY_DEFAULTS_SEEDED = "default_reminders_seeded"
+        // Set once the cached id above has been copied into reminders.kind.
+        private const val KEY_KIND_BACKFILL_DONE = "kind_backfill_done"
+
+        // Set once the health conditions ≤ 1.4.2 synced are deleted from Firestore.
+        private const val KEY_CONDITIONS_PURGED = "conditions_purged"
 
         // HealthScore formula version the stored check-ins were scored with.
         private const val KEY_SCORE_VERSION = "health_score_version"
 
         // Set once the 1.0.0-era WorkManager jobs have been cancelled.
         private const val KEY_LEGACY_WORK_CANCELLED = "legacy_work_cancelled"
-
-        // Label the Daily Check-in row is seeded with. Used ONLY at
-        // bootstrap (HealthifyApp.onCreate) to locate the row and cache
-        // its id; never read by the suppression rule or the UI at
-        // run-time, so a later rename/translation does not detach the
-        // id from the rules built on top of it.
-        private const val DAILY_CHECKIN_LABEL = "Daily Check-in"
     }
 }

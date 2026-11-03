@@ -38,3 +38,26 @@ class Migration2To3Spec : AutoMigrationSpec {
         )
     }
 }
+
+/**
+ * 5 → 6 (app 1.5.0)
+ * - users: + streakSeedDate/streakSeedCount. The streak is now derived from
+ *   check_ins (StreakMath); the seed keeps the counter ≤ 1.4.2 computed, so
+ *   an upgrade never resets anyone's streak. + appearance (fern look).
+ * - users.conditions cleared: health conditions are no longer collected.
+ * - reminders: + kind. The seeded "Daily Check-in" row (lowest id) becomes
+ *   kind 'checkin'; HealthifyApp corrects it from the 1.4.2 prefs id once.
+ */
+class Migration5To6Spec : AutoMigrationSpec {
+    override fun onPostMigrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """UPDATE users SET streakSeedDate = lastStreakDate, streakSeedCount = currentStreak
+               WHERE currentStreak > 0 AND lastStreakDate != ''"""
+        )
+        db.execSQL("UPDATE users SET conditions = ''")
+        db.execSQL(
+            """UPDATE reminders SET kind = 'checkin' WHERE id =
+               (SELECT MIN(id) FROM reminders WHERE label = 'Daily Check-in' AND category = 'wellness')"""
+        )
+    }
+}

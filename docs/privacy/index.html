@@ -117,7 +117,7 @@
 <h1 style="font-size:28px;margin:0 0 6px;letter-spacing:-0.4px;">Privacy Policy</h1>
 <p class="meta">
   <strong>Effective date:</strong> 2026-05-18 &nbsp;·&nbsp;
-  <strong>Last updated:</strong> 2026-10-05<br>
+  <strong>Last updated:</strong> 2026-11-03<br>
   <strong>App:</strong> Fernday (<code>com.DeltaPKR.Healthify</code>) &nbsp;·&nbsp;
   <strong>Publisher:</strong> DeltaPKR<br>
   <strong>Contact:</strong> <a href="mailto:deltapkr.developer@gmail.com">deltapkr.developer@gmail.com</a>
@@ -133,7 +133,7 @@ and your rights regarding that information.</p>
 <p>During onboarding and daily check-ins you may enter:</p>
 <ul>
   <li><strong>Profile basics:</strong> display name, age, gender, height, weight.</li>
-  <li><strong>Health context:</strong> existing health conditions, personal wellness goals.</li>
+  <li><strong>Focus areas:</strong> what you want help with (for example hydration or sleep), picked in onboarding. Fernday no longer asks about health conditions: versions up to 1.4.2 did, and 1.5.0 deletes those answers from your device and from the cloud copy.</li>
   <li><strong>Wellness goals:</strong> daily step goal, water-intake goal, sleep-hours goal.</li>
   <li><strong>Daily check-ins:</strong> mood score (0–4), water glasses, food-quality tag, sleep hours, day rating (1–5).</li>
   <li><strong>Logs you add during the day:</strong> glasses of water (with the time logged), meals (meal slot, an optional name you type, a quality tag such as “Healthy” or “Skipped”, and the time), and activities (kind, such as walk or yoga, duration in minutes, and the time).</li>
@@ -152,8 +152,8 @@ record types from Android Health Connect:</p>
 <table>
   <thead><tr><th>Health Connect record</th><th>Used for</th></tr></thead>
   <tbody>
-    <tr><td>Steps</td>          <td>Today's step count on the home dashboard, measured against your step goal, and one of the two automatic inputs to your daily wellness score</td></tr>
-    <tr><td>Sleep sessions</td> <td>Last night's total sleep hours on the home dashboard, and the second automatic input to your daily wellness score</td></tr>
+    <tr><td>Steps</td>          <td>The day's step count (a Fernday day runs 04:00 to 04:00) on the home dashboard, measured against your step goal, and one of the two automatic inputs to your daily wellness score</td></tr>
+    <tr><td>Sleep sessions</td> <td>Last night's total sleep hours (sessions between 18:00 the day before and 18:00) on the home dashboard, and the second automatic input to your daily wellness score</td></tr>
   </tbody>
 </table>
 <p>These are the only two Health Connect record types Fernday reads. It
@@ -188,8 +188,13 @@ them in Health Connect.</p>
   <li><strong>Crash diagnostics (release builds only).</strong> If the app crashes,
       Firebase Crashlytics records the stack trace, Android version, device model,
       and the anonymous UID above. No screen contents and no health data are included.</li>
-  <li><strong>Firebase Analytics events.</strong> Aggregated, non-PII usage events
-      (e.g. "user completed a check-in"). No free-text inputs are sent.</li>
+  <li><strong>Firebase Analytics events.</strong> A few anonymous usage events: onboarding
+      completed (how many focus areas, whether notifications and Health Connect were turned on),
+      check-in completed (whether it was late or an edit, and the streak length as a range such
+      as "7-13"), and streak freeze used. Firebase also counts app opens and sessions on its own.
+      Never a health value, never anything you type.</li>
+  <li><strong>You can turn both off.</strong> Profile &rarr; Privacy &rarr; "Share anonymous usage
+      &amp; crash reports" stops analytics events and crash reports.</li>
   <li><strong>Food searches and barcodes.</strong> When you search for a food or look up a
       barcode, the search text or barcode is sent to Open Food Facts (see §4). Fernday
       keeps no history of your searches beyond the foods you choose to log.</li>
@@ -233,7 +238,7 @@ third-party marketing, or any automated decision making with legal effects.</p>
 to our servers. The summary numbers derived from it (e.g. step count for a given day)
 are mirrored to Firestore as part of the daily check-in record.</p>
 <p>Android cloud backup (Auto Backup) and device-to-device transfer
-<strong>deliberately exclude</strong> the app's database and Firebase
+<strong>deliberately exclude</strong> the app's database, its settings file and Firebase
 installation files. Your health data does not roam through Google account backup.</p>
 
 <h2>4. Sharing with third parties</h2>

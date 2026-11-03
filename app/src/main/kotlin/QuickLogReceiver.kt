@@ -7,7 +7,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import com.healthify.app.HealthifyApp
-import com.healthify.app.MainActivity
+import com.healthify.app.nav.DeepLinks
+import com.healthify.app.nav.Dest
 import com.healthify.app.R
 import com.healthify.app.logs.LogSource
 import kotlinx.coroutines.launch
@@ -37,13 +38,7 @@ class QuickLogReceiver : BroadcastReceiver() {
     }
 
     private fun confirm(context: Context, notifId: Int, total: Int, goal: Int) {
-        val open = PendingIntent.getActivity(
-            context, notifId,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val open = DeepLinks.pendingIntent(context, Dest.HOME)
         val text = if (total >= goal) "Logged 💧 $total of $goal — goal reached! 🎉"
                    else "Logged 💧 $total of $goal glasses today"
         val notification = NotificationCompat.Builder(context, NotificationChannels.REMINDERS)

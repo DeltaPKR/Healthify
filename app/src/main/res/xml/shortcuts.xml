@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Long-press launcher shortcuts. Each opens MainActivity with a DeepLinks
+  destination (com.healthify.app.nav.Dest). targetPackage is the
+  application id, which Play can't change.
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:shortcutId="check_in"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_checkin"
+        android:shortcutShortLabel="@string/shortcut_checkin_short"
+        android:shortcutLongLabel="@string/shortcut_checkin_long">
+        <intent
+            android:action="com.healthify.app.action.OPEN"
+            android:targetPackage="com.DeltaPKR.Healthify"
+            android:targetClass="com.healthify.app.MainActivity">
+            <extra android:name="dest" android:value="CHECK_IN" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="water_add"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_water"
+        android:shortcutShortLabel="@string/shortcut_water_short"
+        android:shortcutLongLabel="@string/shortcut_water_long">
+        <intent
+            android:action="com.healthify.app.action.OPEN"
+            android:targetPackage="com.DeltaPKR.Healthify"
+            android:targetClass="com.healthify.app.MainActivity">
+            <extra android:name="dest" android:value="WATER_ADD" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="workout"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_workout"
+        android:shortcutShortLabel="@string/shortcut_workout_short"
+        android:shortcutLongLabel="@string/shortcut_workout_long">
+        <intent
+            android:action="com.healthify.app.action.OPEN"
+            android:targetPackage="com.DeltaPKR.Healthify"
+            android:targetClass="com.healthify.app.MainActivity">
+            <extra android:name="dest" android:value="WORKOUT_START" />
+        </intent>
+    </shortcut>
+</shortcuts>

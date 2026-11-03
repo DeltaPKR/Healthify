@@ -141,6 +141,10 @@ interface WorkoutDao {
     @Query("SELECT * FROM workout_sessions WHERE endedAt IS NULL AND source = 'workout' ORDER BY startedAt DESC LIMIT 1")
     suspend fun active(): WorkoutSessionEntity?
 
+    /** Finished workouts and activities, all time (fern species unlocks). */
+    @Query("SELECT COUNT(*) FROM workout_sessions WHERE endedAt IS NOT NULL")
+    fun finishedCountFlow(): Flow<Int>
+
     /** Finished sessions not yet written to Health Connect, or edited since. */
     @Query(
         """SELECT * FROM workout_sessions

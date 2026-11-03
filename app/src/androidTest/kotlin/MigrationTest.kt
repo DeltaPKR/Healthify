@@ -153,6 +153,70 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun migrate5To6() {
+        helper.createDatabase(testDb, 5).use { db ->
+            db.execSQL(
+                """INSERT INTO users (id, name, age, gender, heightCm, weightKg, conditions, goals,
+                   stepGoal, waterGoalGlasses, sleepGoalHours, onboardingComplete, currentStreak,
+                   longestStreak, lastStreakDate)
+                   VALUES (0, 'Sam', 34, '', 177.8, 69.85, 'Asthma', 'Sleep better', 8000, 8, 8, 1,
+                   12, 20, '2026-11-01')"""
+            )
+            listOf(
+                "'Drink Water', '💧', 8, 0, '1,2,3,4,5,6,7', 1, 'water'",
+                "'Daily Check-in', '❤️', 18, 0, '1,2,3,4,5,6,7', 1, 'wellness'",
+                "'Wind Down', '🌙', 22, 0, '1,2,3,4,5,6,7', 1, 'wellness'",
+                // A user-made reminder with the same label must stay the user's.
+                "'Daily Check-in', '❤️', 21, 0, '6,7', 1, 'wellness'",
+            ).forEach {
+                db.execSQL(
+                    """INSERT INTO reminders (label, emoji, hourOfDay, minute, repeatDays, enabled,
+                       category, workerId) VALUES ($it, '')"""
+                )
+            }
+        }
+
+        val db = helper.runMigrationsAndValidate(testDb, 6, true)
+
+        db.query("SELECT streakSeedDate, streakSeedCount, appearance, conditions, goals, currentStreak FROM users").use {
+            it.moveToFirst()
+            assertEquals("2026-11-01", it.getString(0))
+            assertEquals(12, it.getInt(1))
+            assertEquals("", it.getString(2))
+            assertEquals("", it.getString(3))
+            assertEquals("Sleep better", it.getString(4))
+            assertEquals(12, it.getInt(5))
+        }
+        db.query("SELECT id, kind FROM reminders ORDER BY id").use {
+            assertEquals(4, it.count)
+            val kinds = buildList { while (it.moveToNext()) add(it.getInt(0) to it.getString(1)) }
+            assertEquals(listOf(1 to "", 2 to "checkin", 3 to "", 4 to ""), kinds)
+        }
+        db.close()
+    }
+
+    @Test
+    fun migrate5To6WithoutStreak() {
+        helper.createDatabase(testDb, 5).use { db ->
+            db.execSQL(
+                """INSERT INTO users (id, name, age, gender, heightCm, weightKg, conditions, goals,
+                   stepGoal, waterGoalGlasses, sleepGoalHours, onboardingComplete, currentStreak,
+                   longestStreak, lastStreakDate)
+                   VALUES (0, '', 0, '', 0, 0, '', '', 10000, 8, 8, 0, 0, 0, '')"""
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(testDb, 6, true)
+
+        db.query("SELECT streakSeedDate, streakSeedCount FROM users").use {
+            it.moveToFirst()
+            assertEquals("", it.getString(0))
+            assertEquals(0, it.getInt(1))
+        }
+        db.close()
+    }
+
     /** Opens a v1 file through the real builder (no destructive fallback) and DAOs. */
     @Test
     fun migrateAllThroughRoom() {
@@ -177,6 +241,14 @@ class MigrationTest {
                 room.checkInDao().getAllOnce().forEach { ci ->
                     assertEquals(ci.waterGlasses, room.waterLogDao().totalForDate(ci.date))
                 }
+                // v6: the 1.0.16 streak survives as the seed; conditions are gone;
+                // the seeded check-in reminder (id 7) is the protected one.
+                assertEquals("2026-10-01", user.streakSeedDate)
+                assertEquals(4, user.streakSeedCount)
+                assertEquals("", user.conditions)
+                val checkIn = room.reminderDao().findByKind(ReminderKind.CHECKIN)
+                assertEquals(7, checkIn!!.id)
+                assertEquals("Daily Check-in", checkIn.label)
             }
         } finally {
             room.close()

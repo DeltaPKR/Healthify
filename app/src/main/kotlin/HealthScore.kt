@@ -78,4 +78,18 @@ object HealthScore {
     /** Score of a stored check-in from its own recorded values. */
     fun of(ci: CheckInEntity, user: UserEntity?): Int =
         compute(ci, ci.steps, ci.sleepHours, user)
+
+    /**
+     * Every daily target met: the user's own water, sleep and step goals
+     * (steps skipped when unknown, i.e. 0) and a mood of Okay or better.
+     */
+    fun isHealthyDay(ci: CheckInEntity, user: UserEntity?): Boolean {
+        val waterGoal = (user?.waterGoalGlasses ?: 8).coerceAtLeast(1)
+        val stepGoal  = (user?.stepGoal ?: 10_000).coerceAtLeast(1)
+        val sleepGoal = (user?.sleepGoalHours ?: 8f).coerceAtLeast(0.5f)
+        return ci.waterGlasses >= waterGoal &&
+            ci.sleepHours >= sleepGoal &&
+            (ci.steps == 0 || ci.steps >= stepGoal) &&
+            ci.moodScore >= 2
+    }
 }

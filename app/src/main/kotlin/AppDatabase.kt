@@ -16,8 +16,8 @@ data class UserEntity(
     val gender: String = "",
     val heightCm: Float = 0f,
     val weightKg: Float = 0f,
-    val conditions: String = "",          // JSON-serialised list
-    val goals: String = "",               // JSON-serialised list
+    val conditions: String = "",          // no longer collected (1.5.0); cleared by the 5 → 6 migration
+    val goals: String = "",               // comma-separated Focus keys (FocusArea.key)
     val stepGoal: Int = 10_000,
     val waterGoalGlasses: Int = 8,
     val sleepGoalHours: Float = 8f,
@@ -37,7 +37,18 @@ data class UserEntity(
     @ColumnInfo(defaultValue = "maintain")
     val calorieGoal: String = "maintain",  // CalorieGoal.key
     @ColumnInfo(defaultValue = "0")
-    val calorieTargetOverride: Int = 0     // kcal/day set by the user; 0 = use the estimate
+    val calorieTargetOverride: Int = 0,    // kcal/day set by the user; 0 = use the estimate
+    // ── Streak (v6). The streak is derived from check_ins (StreakMath);
+    // currentStreak/longestStreak/lastStreakDate above are a cache of it.
+    // The seed is the counter app ≤ 1.4.2 had computed, so nobody's
+    // streak resets on upgrade.
+    @ColumnInfo(defaultValue = "")
+    val streakSeedDate: String = "",       // ISO date the seed count was reached
+    @ColumnInfo(defaultValue = "0")
+    val streakSeedCount: Int = 0,
+    // Fern look (v6): Appearance JSON — species, pot, seed. "" = defaults.
+    @ColumnInfo(defaultValue = "")
+    val appearance: String = ""
 )
 
 @Entity(tableName = "check_ins")
@@ -63,8 +74,16 @@ data class ReminderEntity(
     val repeatDays: String = "1,2,3,4,5,6,7",  // comma-sep day-of-week (1=Mon)
     val enabled: Boolean = true,
     val category: String = "general",     // "water","meds","movement","wellness"
-    val workerId: String = ""             // UUID of the WorkManager request
+    val workerId: String = "",            // unused since reminders moved to AlarmManager
+    // Identity of a reminder the app manages itself (v6), "" for the
+    // user's own. The check-in reminder can't be renamed or deleted.
+    @ColumnInfo(defaultValue = "")
+    val kind: String = ""
 )
+
+object ReminderKind {
+    const val CHECKIN = "checkin"
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // DAOs
@@ -86,6 +105,10 @@ interface UserDao {
 
     @Query("UPDATE users SET heightCm=:heightCm, weightKg=:weightKg, unitSystem=:unitSystem WHERE id=0")
     suspend fun updateBodyMetrics(heightCm: Float, weightKg: Float, unitSystem: String)
+
+    /** Partial update, so a stale whole-row [upsert] elsewhere can't race it. */
+    @Query("UPDATE users SET appearance=:json WHERE id=0")
+    suspend fun setAppearance(json: String)
 }
 
 @Dao
@@ -147,6 +170,12 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders WHERE label = :label LIMIT 1")
     suspend fun findByLabel(label: String): ReminderEntity?
 
+    @Query("SELECT * FROM reminders WHERE kind = :kind ORDER BY id LIMIT 1")
+    suspend fun findByKind(kind: String): ReminderEntity?
+
+    @Query("UPDATE reminders SET kind = CASE WHEN id = :id THEN :kind ELSE '' END WHERE id = :id OR kind = :kind")
+    suspend fun assignKind(id: Int, kind: String)
+
     @Query("SELECT COUNT(*) FROM reminders")
     suspend fun totalCount(): Int
 }
@@ -178,6 +207,8 @@ interface ReminderDao {
         // columns; + routines, routine_exercises, workout_sets,
         // custom_exercises. Additive only.
         AutoMigration(from = 4, to = 5),
+        // 5 → 6 (app 1.5.0): streak seed, fern appearance, reminders.kind.
+        AutoMigration(from = 5, to = 6, spec = Migration5To6Spec::class),
     ]
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -193,7 +224,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun customExerciseDao(): CustomExerciseDao
 
     companion object {
-        const val VERSION = 5
+        const val VERSION = 6
         const val NAME = "healthify.db"
     }
 }

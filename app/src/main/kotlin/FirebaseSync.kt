@@ -6,6 +6,8 @@ import android.net.NetworkCapabilities
 import android.util.Log
 import com.google.firebase.auth.ktx.auth
 import com.google.firebase.crashlytics.ktx.crashlytics
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.ktx.firestore
 import com.google.firebase.ktx.Firebase
@@ -167,7 +169,6 @@ object FirebaseSync {
                 "activityLevel" to user.activityLevel,
                 "calorieGoal"   to user.calorieGoal,
                 "calorieTargetOverride" to user.calorieTargetOverride,
-                "conditions"    to user.conditions,
                 "goals"         to user.goals,
                 "stepGoal"      to user.stepGoal,
                 "currentStreak" to user.currentStreak,
@@ -342,6 +343,25 @@ object FirebaseSync {
             db.collection("users").document(uid)
               .collection("workouts").document(syncId).delete().await()
         } catch (e: Exception) { /* queued offline */ }
+    }
+
+    /**
+     * Deletes the health conditions ≤ 1.4.2 synced into the profile
+     * document (no longer collected since 1.5.0). True once done, or when
+     * there's no profile to clean; false to retry on a later launch.
+     */
+    suspend fun deleteLegacyConditions(): Boolean {
+        val uid = uid ?: return false
+        return try {
+            db.collection("users").document(uid)
+              .collection("profile").document("main")
+              .update(mapOf("conditions" to FieldValue.delete())).await()
+            true
+        } catch (e: FirebaseFirestoreException) {
+            e.code == FirebaseFirestoreException.Code.NOT_FOUND
+        } catch (e: Exception) {
+            false
+        }
     }
 
     // ── Analytics aggregates ─────────────────────────────────────────────

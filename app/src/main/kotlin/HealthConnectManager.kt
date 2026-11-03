@@ -8,17 +8,25 @@ import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
-import java.time.Instant
+import com.healthify.app.time.DayClock
+import com.healthify.app.time.WellnessDay
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
+/**
+ * Steps and sleep for one wellness day. A value is "known" only when Health
+ * Connect actually returned data for it; zero with no source behind it is
+ * unknown, so the app never scolds someone for sleep it can't see.
+ */
 data class HealthData(
     val stepsToday: Int = 0,
     val sleepLastNightHours: Float = 0f,
-    val isAvailable: Boolean = false
+    val isAvailable: Boolean = false,
+    val stepsKnown: Boolean = false,
+    val sleepKnown: Boolean = false,
 )
 
 /**
@@ -130,73 +138,77 @@ class HealthConnectManager(private val context: Context) {
 
     companion object { private const val TAG = "HealthConnect" }
 
-    /** Read today's step count. Falls back to 0 on any error. */
-    suspend fun readStepsToday(): Int {
-        val c = client ?: run { Log.w(TAG, "HC client null"); return 0 }
+    /**
+     * Steps for wellness [day] ([WellnessDay.stepsWindow]: 04:00 → 04:00, or
+     * → now while it runs). Aggregated, so a phone and a watch counting the
+     * same walk aren't added twice. Null when unreadable (no permission,
+     * no client, error).
+     */
+    private suspend fun readSteps(day: LocalDate): Long? {
+        val c = client ?: return null
+        val (start, end) = WellnessDay.stepsWindow(day, DayClock.zone(), DayClock.now())
+        if (!end.isAfter(start)) return 0L
         return try {
-            val today     = LocalDate.now()
-            val startTime = today.atStartOfDay(ZoneId.systemDefault()).toInstant()
-            val endTime   = Instant.now()
-            val request = ReadRecordsRequest(
-                recordType  = StepsRecord::class,
-                timeRangeFilter = TimeRangeFilter.between(startTime, endTime)
+            val result = c.aggregate(
+                AggregateRequest(
+                    metrics         = setOf(StepsRecord.COUNT_TOTAL),
+                    timeRangeFilter = TimeRangeFilter.between(start, end)
+                )
             )
-            val records = c.readRecords(request).records
-            val total = records.sumOf { it.count }.toInt()
-            Log.d(TAG, "readStepsToday: ${records.size} records, total=$total (start=$startTime end=$endTime)")
-            records.forEach { Log.d(TAG, "  record: ${it.count} steps from ${it.startTime} to ${it.endTime} src=${it.metadata.dataOrigin.packageName}") }
-            total
+            (result[StepsRecord.COUNT_TOTAL] ?: 0L)
+                .also { Log.d(TAG, "readSteps($day): $it ($start → $end)") }
         } catch (e: Exception) {
-            Log.e(TAG, "readStepsToday failed", e)
-            0
+            Log.e(TAG, "readSteps failed", e)
+            null
         }
     }
 
     /**
-     * Read the total sleep duration the user logged for "last night".
-     * Window: yesterday 18:00 (local) → now. This covers standard sleepers,
-     * late risers (woke after noon), and night-shift workers whose main
-     * session ends in the afternoon. Sessions overlapping the window are
-     * summed and clipped to the window edges so we don't double-count.
+     * Sleep for wellness [day]: the night before it
+     * ([WellnessDay.sleepWindow]: previous 18:00 → 18:00). Covers standard
+     * sleepers, late risers and night-shift workers whose main session ends
+     * in the afternoon. Sessions are clipped to the window and summed. Null
+     * when unreadable; zero when readable but nothing was recorded.
      */
-    suspend fun readSleepLastNight(): Float {
-        val c = client ?: return 0f
+    private suspend fun readSleep(day: LocalDate): Float? {
+        val c = client ?: return null
+        val (start, end) = WellnessDay.sleepWindow(day, DayClock.zone(), DayClock.now())
+        if (!end.isAfter(start)) return 0f
         return try {
-            val zone        = ZoneId.systemDefault()
-            val yesterday   = LocalDate.now().minusDays(1)
-            val startTime   = yesterday.atTime(18, 0).atZone(zone).toInstant()
-            val endTime     = Instant.now()
             val request = ReadRecordsRequest(
                 recordType      = SleepSessionRecord::class,
-                timeRangeFilter = TimeRangeFilter.between(startTime, endTime)
+                timeRangeFilter = TimeRangeFilter.between(start, end)
             )
             val totalMillis = c.readRecords(request).records.sumOf { rec ->
-                val s = if (rec.startTime.isBefore(startTime)) startTime else rec.startTime
-                val e = if (rec.endTime.isAfter(endTime))   endTime   else rec.endTime
+                val s = if (rec.startTime.isBefore(start)) start else rec.startTime
+                val e = if (rec.endTime.isAfter(end)) end else rec.endTime
                 maxOf(0L, ChronoUnit.MILLIS.between(s, e))
             }
-            Log.d(TAG, "readSleepLastNight: ${totalMillis / 3_600_000f}h (window=$startTime → $endTime)")
+            Log.d(TAG, "readSleep($day): ${totalMillis / 3_600_000f}h ($start → $end)")
             totalMillis / 3_600_000f
         } catch (e: Exception) {
-            Log.e(TAG, "readSleepLastNight failed", e)
-            0f
+            Log.e(TAG, "readSleep failed", e)
+            null
         }
     }
 
     /**
-     * Fetch all health data in one call. On-demand only — the app never
-     * polls Health Connect in the background.
+     * Steps and sleep for wellness [day] in one call. On-demand only — the
+     * app never polls Health Connect in the background.
      */
-    suspend fun readAll(): HealthData {
+    suspend fun readFor(day: LocalDate): HealthData {
         if (!isAvailable) return HealthData(isAvailable = false)
-        return try {
-            HealthData(
-                stepsToday          = readStepsToday(),
-                sleepLastNightHours = readSleepLastNight(),
-                isAvailable         = true
-            )
-        } catch (e: Exception) {
-            HealthData(isAvailable = true) // available but read failed
-        }
+        val steps = readSteps(day)
+        val sleep = readSleep(day)
+        return HealthData(
+            stepsToday          = (steps ?: 0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            sleepLastNightHours = sleep ?: 0f,
+            isAvailable         = true,
+            stepsKnown          = (steps ?: 0L) > 0L,
+            sleepKnown          = (sleep ?: 0f) > 0f,
+        )
     }
+
+    /** [readFor] today. */
+    suspend fun readAll(): HealthData = readFor(DayClock.today())
 }

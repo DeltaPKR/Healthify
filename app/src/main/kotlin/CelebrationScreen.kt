@@ -30,12 +30,17 @@ import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.healthify.app.fern.FernCanvas
+import com.healthify.app.fern.FernModel
+import com.healthify.app.fern.FernSpecies
+import com.healthify.app.fern.FernState
 import com.healthify.app.score.HealthScore
-import com.healthify.app.streak.StreakManager
+import com.healthify.app.streak.StreakMath
 import com.healthify.app.ui.dashboard.ActivityRings
 import com.healthify.app.ui.dashboard.RingSpec
 import com.healthify.app.ui.theme.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Everything the post-check-in reward screen shows. */
 data class CelebrationData(
@@ -46,7 +51,24 @@ data class CelebrationData(
     val previousStreak: Int,
     val isNewBest: Boolean,
     val isHealthyDay: Boolean,
-    val isMilestone: Boolean
+    val isMilestone: Boolean,
+    /** The fern after this check-in. */
+    val fern: FernState,
+    /** The run that had ended before this check-in started a new one; 0 if none. */
+    val lostStreak: Int = 0,
+    val bestBefore: Int = 0,
+    val earnedFreeze: Boolean = false,
+    /** A streak freeze covered the missed day(s) this check-in closed. */
+    val usedFreeze: Boolean = false,
+    val newSpecies: FernSpecies? = null,
+    /** The fern reached a new stage: its newest frond unfurls. */
+    val grewStage: Boolean = false,
+    /** Back after three or more days: the fern perks up from its droop. */
+    val revived: Boolean = false,
+    /** Saved for yesterday, during grace. */
+    val late: Boolean = false,
+    /** Replaced a check-in already saved for the day. */
+    val edit: Boolean = false,
 )
 
 private val PartColors = mapOf(
@@ -98,6 +120,8 @@ fun CelebrationScreen(data: CelebrationData, onDone: () -> Unit) {
             Text(
                 when {
                     data.isMilestone -> "${data.streak}-day milestone!"
+                    data.edit        -> "Check-in updated"
+                    data.late        -> "Yesterday saved!"
                     else             -> "Check-in complete!"
                 },
                 style = MaterialTheme.typography.headlineLarge.copy(brush = BrandGradient),
@@ -277,12 +301,23 @@ private fun Breakdown(parts: List<HealthScore.Part>, shown: Boolean) {
 
 @Composable
 private fun StreakCard(data: CelebrationData, shown: Boolean, ticked: Boolean) {
-    val accent = if (data.streak >= 7) Gold else Amber
+    val accent = if (data.streak >= 7) Gold else Green
     // Flip only on a genuine +1; a reset or same-day re-save just shows the value.
     val flips = data.streak == data.previousStreak + 1
     val showing = if (flips && !ticked) data.previousStreak else data.streak
     val haptics = rememberHaptics()
+    val reduced = LocalReducedMotion.current
     LaunchedEffect(ticked) { if (ticked && flips) haptics.confirm() }
+
+    // The fern answers the check-in as the counter ticks: a droopy fern
+    // perks up, and a new stage unfurls its newest frond.
+    val vigor = remember { Animatable(if (reduced) data.fern.vigor else if (data.revived) 0.45f else 0.85f) }
+    val unfurl = remember { Animatable(if (data.grewStage && !reduced) 0f else 1f) }
+    LaunchedEffect(ticked) {
+        if (!ticked || reduced) return@LaunchedEffect
+        launch { vigor.animateTo(data.fern.vigor, spring(dampingRatio = 0.45f, stiffness = 120f)) }
+        launch { unfurl.animateTo(1f, tween(1400, easing = EaseOutCubic)) }
+    }
 
     GlassCard(
         Modifier
@@ -290,9 +325,15 @@ private fun StreakCard(data: CelebrationData, shown: Boolean, ticked: Boolean) {
             .reveal(shown),
         tint = accent
     ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            FlameBadge(StreakManager.badge(data.streak), accent, lively = true)
-            Spacer(Modifier.width(12.dp))
+        Row(Modifier.padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            FernCanvas(
+                data.fern,
+                Modifier.size(width = 96.dp, height = 112.dp),
+                vigor = vigor.value,
+                unfurl = { unfurl.value },
+                description = "Your fern: ${FernModel.describe(data.fern)}"
+            )
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     AnimatedContent(
@@ -317,7 +358,22 @@ private fun StreakCard(data: CelebrationData, shown: Boolean, ticked: Boolean) {
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
                 }
-                Text(StreakManager.message(data.streak), style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                Text(
+                    if (data.lostStreak > 0) "A new streak starts today. Your best is still ${data.bestBefore}."
+                    else StreakMath.message(data.streak),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted
+                )
+                val chips = buildList {
+                    if (data.usedFreeze) add("❄ A streak freeze covered the missed day" to Sky)
+                    if (data.earnedFreeze) add("❄ +1 streak freeze" to Sky)
+                    if (data.grewStage) add("🌱 Your fern grew: ${data.fern.stage.label}" to Green)
+                    data.newSpecies?.let { add("🌿 New species: ${it.label}" to Gold) }
+                }
+                chips.forEach { (text, color) ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(text, style = MaterialTheme.typography.labelMedium, color = color)
+                }
             }
             if (data.isNewBest) {
                 Box(

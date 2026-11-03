@@ -35,7 +35,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.healthify.app.HealthifyApp
+import android.content.Intent
+import android.provider.Settings
+import android.text.format.DateFormat
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.healthify.app.data.db.ReminderKind
+import com.healthify.app.notifications.StreakAlarm
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import com.healthify.app.data.db.ReminderEntity
 import com.healthify.app.data.repository.AppRepository
 import com.healthify.app.notifications.NotificationScheduler
@@ -83,21 +94,28 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
     val scope = rememberCoroutineScope()
     val reminders by repo.getAllReminders().collectAsState(emptyList())
 
-    // The Daily Check-in default reminder is locked in the UI — the user
-    // can toggle it on/off but cannot rename, retime, or delete it. This
-    // keeps the row id stable so the suppression rule wired up in
-    // ReminderReceiver (only the seeded check-in nudge is silenced when
-    // the user has already checked in) never detaches from the row it's
-    // meant to apply to. -1 sentinel = lookup hasn't run yet (e.g.
-    // first-launch race) → no row is treated as protected this session,
-    // which is the safe default.
-    val checkInReminderId = remember {
-        context.getSharedPreferences(HealthifyApp.PREFS_FILE, Context.MODE_PRIVATE)
-            .getInt(HealthifyApp.KEY_CHECKIN_REMINDER_ID, -1)
-    }
+    // The check-in reminder (reminders.kind = checkin) keeps its identity:
+    // the user can change its time and days or switch it off, but not
+    // rename or delete it, so the "already checked in → stay quiet" rule in
+    // ReminderReceiver never loses the row it applies to.
 
     var showEditor by remember { mutableStateOf(false) }
     var editing    by remember { mutableStateOf<ReminderEntity?>(null) }
+
+    // Re-checked on resume: the user may come back from system settings.
+    var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    var streakAlerts by remember { mutableStateOf(StreakAlarm.enabled(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val is24h = remember { DateFormat.is24HourFormat(context) }
 
     Scaffold(
         topBar = {
@@ -120,6 +138,28 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // ── Notifications blocked: nothing below can reach the user ──
+            if (!notificationsOn) {
+                GlassCard(Modifier.fillMaxWidth(), tint = Coral) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Notifications are off", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text(
+                            "Android is blocking Fernday's notifications, so these reminders can't reach you.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        GhostButton("Open notification settings", {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }, Modifier.fillMaxWidth(), color = Coral)
+                    }
+                }
+            }
+
             // ── Category summary ──────────────────────────────────────────
             val cats = reminders.groupBy { it.category }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -179,10 +219,11 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                     modifier = Modifier.padding(start = 4.dp, top = 4.dp))
 
                 reminders.forEach { reminder ->
-                    val isProtected = reminder.id == checkInReminderId
+                    val isProtected = reminder.kind == ReminderKind.CHECKIN
                     ReminderCard(
                         reminder    = reminder,
                         isProtected = isProtected,
+                        is24h       = is24h,
                         onToggle = { enabled ->
                             scope.launch {
                                 repo.toggleReminder(reminder.id, enabled)
@@ -194,11 +235,8 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                             }
                         },
                         onEdit = {
-                            // Locked rows don't open the editor — the
-                            // launcher is wired to a no-op above when
-                            // isProtected is true, so this lambda is
-                            // unreachable for them. Kept here only so
-                            // the parameter shape stays uniform.
+                            // The check-in row opens too, with its name,
+                            // category and delete locked (lockedIdentity).
                             editing = reminder
                             showEditor = true
                         },
@@ -212,6 +250,44 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                 }
             }
 
+            // ── Smart nudges: the app's own, not reminder rows ────────────
+            Text("SMART NUDGES",
+                style = MaterialTheme.typography.labelSmall, color = TextMuted,
+                modifier = Modifier.padding(start = 4.dp, top = 12.dp))
+            GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    IconOrb(Gold) { Text("🌿", fontSize = 20.sp) }
+                    Column(Modifier.weight(1f)) {
+                        Text("Streak heads-up", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text(
+                            "At ${formatTime(StreakAlarm.HOUR, StreakAlarm.MINUTE, is24h)}, only if you haven't " +
+                                "checked in and a streak of 2+ days is at stake.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
+                    }
+                    Switch(
+                        checked = streakAlerts,
+                        onCheckedChange = { on ->
+                            streakAlerts = on
+                            StreakAlarm.setEnabled(context, on)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor      = Color.White,
+                            checkedTrackColor      = Green,
+                            checkedBorderColor     = Color.Transparent,
+                            uncheckedThumbColor    = TextMuted,
+                            uncheckedTrackColor    = Color.White.copy(alpha = 0.06f),
+                            uncheckedBorderColor   = Color.White.copy(alpha = 0.18f)
+                        )
+                    )
+                }
+            }
+
             Spacer(Modifier.height(32.dp))
             Spacer(Modifier.height(LocalBottomBarClearance.current))
         }
@@ -221,6 +297,8 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
     if (showEditor) {
         ReminderEditorDialog(
             initial = editing,
+            lockedIdentity = editing?.kind == ReminderKind.CHECKIN,
+            is24h = is24h,
             onDismiss = { showEditor = false },
             onSave = { result ->
                 showEditor = false
@@ -241,7 +319,7 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                     }
                 }
             },
-            onDelete = if (editing != null) {
+            onDelete = if (editing != null && editing?.kind != ReminderKind.CHECKIN) {
                 {
                     val target = editing!!
                     showEditor = false
@@ -263,6 +341,7 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
 private fun ReminderCard(
     reminder: ReminderEntity,
     isProtected: Boolean,
+    is24h: Boolean,
     onToggle: (Boolean) -> Unit,
     onEdit:   () -> Unit,
     onDelete: () -> Unit
@@ -271,11 +350,10 @@ private fun ReminderCard(
 
     var showConfirmDelete by remember { mutableStateOf(false) }
 
-    // Protected (seeded Daily Check-in) rows: the card opens nothing on
-    // tap and the trash button is replaced by a "DEFAULT" chip. The
-    // Switch stays interactive so the user can still mute the nudge
-    // without losing the suppression-rule anchor. See HealthifyApp and
-    // ReminderReceiver for why the row id has to stay stable.
+    // The check-in row (isProtected): tap edits its time and days, the
+    // trash button is replaced by a "CHECK-IN" chip, and the Switch stays
+    // so the user can still mute it. See ReminderReceiver for why the row
+    // has to keep its identity.
     val daysLabel = daysSummary(reminder.repeatDays.split(",").mapNotNull { it.trim().toIntOrNull() })
 
     GlassCard(
@@ -283,7 +361,7 @@ private fun ReminderCard(
             if (!reminder.enabled) Modifier.alpha(0.55f) else Modifier
         ),
         shape   = RoundedCornerShape(20.dp),
-        onClick = if (isProtected) null else onEdit
+        onClick = onEdit
     ) {
         Row(
             Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -302,7 +380,7 @@ private fun ReminderCard(
                 )
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        "%02d:%02d".format(reminder.hourOfDay, reminder.minute),
+                        formatTime(reminder.hourOfDay, reminder.minute, is24h),
                         style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = TABULAR),
                         color = catColor
                     )
@@ -326,7 +404,7 @@ private fun ReminderCard(
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        "DEFAULT",
+                        "CHECK-IN",
                         style = MaterialTheme.typography.labelSmall,
                         color = Green
                     )
@@ -388,6 +466,11 @@ private fun categoryColor(id: String): Color = when (id) {
     else       -> Gold
 }
 
+/** A reminder time in the phone's 12- or 24-hour style. */
+internal fun formatTime(hour: Int, minute: Int, is24h: Boolean): String =
+    LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+        .format(DateTimeFormatter.ofPattern(if (is24h) "HH:mm" else "h:mm a", Locale.getDefault()))
+
 /** "Every day" / "Weekdays" / "Weekends", else the day initials (1 = Mon). */
 private fun daysSummary(days: Collection<Int>): String {
     val set = days.filter { it in 1..7 }.toSet()
@@ -400,9 +483,15 @@ private fun daysSummary(days: Collection<Int>): String {
     }
 }
 
+/**
+ * Add or edit a reminder. With [lockedIdentity] (the check-in reminder)
+ * only the time and days can change: no name, category, icon or delete.
+ */
 @Composable
 private fun ReminderEditorDialog(
     initial: ReminderEntity?,
+    lockedIdentity: Boolean = false,
+    is24h: Boolean = true,
     onDismiss: () -> Unit,
     onSave: (ReminderEntity) -> Unit,
     onDelete: (() -> Unit)?
@@ -441,7 +530,7 @@ private fun ReminderEditorDialog(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "%02d:%02d  ·  %s".format(hour, minute, daysSummary(days)),
+                    "${formatTime(hour, minute, is24h)}  ·  ${daysSummary(days)}",
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR),
                     color = TextMuted
                 )
@@ -461,34 +550,43 @@ private fun ReminderEditorDialog(
             }
         }
 
-        Spacer(Modifier.height(22.dp))
-        FieldLabel("Name")
-        OutlinedTextField(
-            value = label,
-            onValueChange = { if (it.length <= 40) label = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text("e.g. Take vitamin D") },
-            shape = RoundedCornerShape(16.dp),
-            colors = glassFieldColors(accent)
-        )
+        if (lockedIdentity) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Your daily check-in reminder. It stays quiet on days you've already checked in.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted
+            )
+        } else {
+            Spacer(Modifier.height(22.dp))
+            FieldLabel("Name")
+            OutlinedTextField(
+                value = label,
+                onValueChange = { if (it.length <= 40) label = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("e.g. Take vitamin D") },
+                shape = RoundedCornerShape(16.dp),
+                colors = glassFieldColors(accent)
+            )
 
-        Spacer(Modifier.height(18.dp))
-        FieldLabel("Category")
-        CategoryChips(
-            selected = category,
-            onSelect = { newCat ->
-                if (newCat != category) {
-                    category = newCat
-                    // Reset emoji to first icon of the new category
-                    emoji = ICON_CATALOG.first { it.category == newCat }.emoji
+            Spacer(Modifier.height(18.dp))
+            FieldLabel("Category")
+            CategoryChips(
+                selected = category,
+                onSelect = { newCat ->
+                    if (newCat != category) {
+                        category = newCat
+                        // Reset emoji to first icon of the new category
+                        emoji = ICON_CATALOG.first { it.category == newCat }.emoji
+                    }
                 }
-            }
-        )
+            )
 
-        Spacer(Modifier.height(18.dp))
-        FieldLabel("Icon")
-        IconGrid(category = category, selected = emoji, accent = accent) { choice -> emoji = choice.emoji }
+            Spacer(Modifier.height(18.dp))
+            FieldLabel("Icon")
+            IconGrid(category = category, selected = emoji, accent = accent) { choice -> emoji = choice.emoji }
+        }
 
         Spacer(Modifier.height(18.dp))
         FieldLabel("Time")
@@ -653,7 +751,7 @@ private fun IconGrid(category: String, selected: String, accent: Color, onSelect
 
 // ── Time picker (Android-alarm-style scroll wheels) ──────────────────────────
 @Composable
-private fun TimeStepper(
+internal fun TimeStepper(
     hour: Int,
     minute: Int,
     accent: Color,
@@ -705,7 +803,7 @@ private fun TimeStepper(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WheelPicker(
+internal fun WheelPicker(
     label: String,
     range: IntRange,
     value: Int,

@@ -12,9 +12,12 @@ import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.healthify.app.HealthifyApp
-import com.healthify.app.MainActivity
 import com.healthify.app.R
 import com.healthify.app.data.db.ReminderEntity
+import com.healthify.app.data.db.ReminderKind
+import com.healthify.app.nav.DeepLinks
+import com.healthify.app.nav.Dest
+import com.healthify.app.time.DayClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -167,29 +170,14 @@ object NotificationScheduler {
         nm.cancel(reminderId)
     }
 
-    /** Post an immediate streak-milestone notification (no scheduling). */
-    fun notifyStreakMilestone(context: Context, streak: Int) {
-        val notifId = 10_000 + streak
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        }
-        val pi = PendingIntent.getActivity(
-            context, notifId, intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val notification = NotificationCompat.Builder(context, NotificationChannels.STREAK)
-            .setSmallIcon(R.drawable.ic_stat_healthify)
-            .setContentTitle("🏆 Fernday")
-            .setContentText("🔥 $streak day streak! ${streakMsg(streak)}")
-            .setAutoCancel(true)
-            .setContentIntent(pi)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(notifId, notification)
-    }
-
     // ── helpers ──────────────────────────────────────────────────────────────
+
+    /** Where tapping a reminder lands: the check-in, Move, or Home. */
+    fun destinationFor(reminder: ReminderEntity): Dest = when {
+        reminder.kind == ReminderKind.CHECKIN -> Dest.CHECK_IN
+        reminder.category == "movement"       -> Dest.MOVE
+        else                                  -> Dest.HOME
+    }
 
     /**
      * Routes a reminder to its notification channel.
@@ -219,7 +207,7 @@ object NotificationScheduler {
      */
     fun getNotifText(reminder: ReminderEntity, isCheckInReminder: Boolean): String {
         if (isCheckInReminder) {
-            return "How's your day going? Open Fernday for your check-in ❤️"
+            return "How was your day? A 1-minute check-in grows your fern 🌿"
         }
         // Water reminders build their own text with today's progress
         // (ReminderReceiver), so "water" isn't handled here.
@@ -267,17 +255,6 @@ object NotificationScheduler {
         }
         return cand
     }
-
-    private fun streakMsg(streak: Int) = when {
-        streak == 3   -> "3 days in a row. You're building something real!"
-        streak == 7   -> "One full week! Keep the fire burning! 🔥"
-        streak == 14  -> "Two weeks! You're a habit-building machine! 💪"
-        streak == 30  -> "30 DAYS! You're a wellness champion! 👑"
-        else          -> "Keep the momentum going!"
-    }
-
-    private val MILESTONE_STREAKS = setOf(3, 7, 14, 21, 30, 60, 90, 100, 365)
-    fun isMilestone(streak: Int) = streak in MILESTONE_STREAKS
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -297,20 +274,12 @@ class ReminderReceiver : BroadcastReceiver() {
                 val reminder = app.repository.getReminderById(reminderId) ?: return@launch
                 if (!reminder.enabled) return@launch
 
-                // Suppress only the seeded Daily Check-in nudge if the
-                // user has already checked in for the current window. We
-                // identify it by the row id we cached in SharedPreferences
-                // at first launch (HealthifyApp.onCreate) — NOT by
-                // channel / category. The previous "channel == CHECK_IN"
-                // check accidentally muted every wellness-category
-                // reminder (e.g. the 22:00 "Wind Down" default) whenever
-                // the user checked in after 18:00, because all wellness
-                // reminders route to the CHECK_IN channel.
-                val prefs = context.getSharedPreferences(
-                    HealthifyApp.PREFS_FILE, Context.MODE_PRIVATE
-                )
-                val checkInReminderId = prefs.getInt(HealthifyApp.KEY_CHECKIN_REMINDER_ID, -1)
-                val isCheckInReminder = reminder.id == checkInReminderId
+                // Suppress only the check-in nudge once today is checked
+                // in. It's identified by reminders.kind (v6) — NOT by
+                // channel / category: an earlier "channel == CHECK_IN"
+                // check muted every wellness-category reminder (e.g. the
+                // 22:00 "Wind Down") whenever the user had checked in.
+                val isCheckInReminder = reminder.kind == ReminderKind.CHECKIN
                 // Water reminders know today's progress: they show it, offer
                 // "+1 glass", and stay quiet once the goal is met.
                 val water = if (!isCheckInReminder && reminder.category == "water") {
@@ -318,7 +287,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     WaterProgress(app.logRepository.waterTotal(), goal)
                 } else null
                 val shouldFire = when {
-                    isCheckInReminder -> app.repository.checkInCooldownStatus().first
+                    isCheckInReminder -> !app.repository.hasCheckIn(DayClock.today())
                     water != null     -> water.glasses < water.goal
                     else              -> true
                 }
@@ -349,13 +318,9 @@ class ReminderReceiver : BroadcastReceiver() {
         // body text instead of being forced into the CHECK_IN channel
         // with the "How's your day going?" copy.
         val channel = NotificationScheduler.channelFor(isCheckInReminder)
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        }
-        val pi = PendingIntent.getActivity(
-            context, reminder.id, intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        // Tapping lands where the reminder is about (check-in, Move, Home),
+        // reusing the running app so an open workout survives.
+        val pi = DeepLinks.pendingIntent(context, NotificationScheduler.destinationFor(reminder))
         val text = if (water != null)
             "Time to hydrate! ${water.glasses} of ${water.goal} glasses so far 💧"
         else NotificationScheduler.getNotifText(reminder, isCheckInReminder)
@@ -390,6 +355,7 @@ class BootReceiver : BroadcastReceiver() {
         // intentionally omitted — see the matching note in AndroidManifest.xml.
         if (act != Intent.ACTION_BOOT_COMPLETED &&
             act != "android.intent.action.QUICKBOOT_POWERON" &&
+            act != "com.htc.intent.action.QUICKBOOT_POWERON" &&
             act != Intent.ACTION_MY_PACKAGE_REPLACED &&
             act != Intent.ACTION_TIME_CHANGED &&
             act != Intent.ACTION_TIMEZONE_CHANGED) return
@@ -401,6 +367,7 @@ class BootReceiver : BroadcastReceiver() {
                 app.repository.getEnabledReminders().forEach { reminder ->
                     NotificationScheduler.schedule(context, reminder)
                 }
+                StreakAlarm.schedule(context)
             } finally {
                 pendingResult.finish()
             }

@@ -53,9 +53,18 @@ import com.healthify.app.logs.LogSource
 import com.healthify.app.logs.MealQuality
 import com.healthify.app.logs.MealType
 import com.healthify.app.nutrition.totals
+import com.healthify.app.fern.Appearance
+import com.healthify.app.fern.FernSpecies
+import com.healthify.app.focus.FocusArea
 import com.healthify.app.score.HealthScore
-import com.healthify.app.streak.StreakManager
+import com.healthify.app.streak.StreakRepository
+import com.healthify.app.streak.StreakSnapshot
 import com.healthify.app.time.DayClock
+import com.healthify.app.tips.TipInput
+import com.healthify.app.tips.Tips
+import com.healthify.app.ui.fern.FernCard
+import com.healthify.app.ui.fern.FernIntroDialog
+import com.healthify.app.ui.fern.FernSheet
 import com.healthify.app.ui.logs.ActivityLogDialog
 import com.healthify.app.ui.logs.MealLogDialog
 import com.healthify.app.ui.profile.UnitsReviewCard
@@ -82,17 +91,18 @@ import kotlin.math.roundToInt
 
 data class DashboardUiState(
     val user: UserEntity?   = null,
-    /** Today's check-in (calendar date) — feeds the rings and the score. */
+    /** Today's check-in (wellness day) — feeds the rings and the score. */
     val todayCheckIn: CheckInEntity? = null,
-    /** Check-in inside the current 18:00 window — drives the check-in card. */
-    val windowCheckIn: CheckInEntity? = null,
     val waterToday: Int     = 0,
     val mealsToday: List<MealEntryEntity> = emptyList(),
     val activeMinutesToday: Int = 0,
     val stepsToday: Int     = 0,
     val sleepHours: Float   = 0f,
-    val streak: Int         = 0,
-    val longestStreak: Int  = 0,
+    /** Health Connect or the check-in supplied a value; false shows "—", not 0. */
+    val stepsKnown: Boolean = false,
+    val sleepKnown: Boolean = false,
+    /** Streak, fern and week, derived from the check-ins. */
+    val streak: StreakSnapshot? = null,
     val aiTip: String       = "",
     val healthScore: Int    = 0,
     val healthConnectAvailable: Boolean = false,
@@ -103,10 +113,8 @@ data class DashboardUiState(
      * even for a user who dismissed the first-launch prompt.
      */
     val healthConnectConnected: Boolean = false,
+    /** Today has no check-in yet; with one, the check-in is an edit. */
     val canCheckIn: Boolean = true,
-    val cooldownMsRemaining: Long = 0L,
-    /** Dates in the current Mon–Sun week that have a saved check-in. */
-    val weekCheckInDates: Set<LocalDate> = emptySet(),
     /** False until the first data lands — the UI waits so defaults never flash. */
     val loaded: Boolean = false
 )
@@ -115,7 +123,8 @@ data class DashboardUiState(
 class DashboardViewModel(
     private val repo: AppRepository,
     private val logRepo: LogRepository,
-    private val healthConnectManager: HealthConnectManager
+    private val healthConnectManager: HealthConnectManager,
+    private val streakRepo: StreakRepository,
 ) : ViewModel() {
 
     var uiState by mutableStateOf(DashboardUiState())
@@ -131,32 +140,26 @@ class DashboardViewModel(
     )
 
     /**
-     * The slow or write-y inputs: Health Connect (a binder call that can
-     * take a second), the check-in cooldown, the streak (evaluate() writes
-     * the users row) and the week dots. Refreshed by [load] — on resume,
-     * after a check-in and on the cooldown ticker — never by a water tap.
+     * Health Connect: a binder call that can take a second. Refreshed by
+     * [load] — on resume and after a check-in — never by a water tap.
      */
     private data class Slow(
         val hcAvailable: Boolean = false,
         val hcConnected: Boolean = false,
         val hcSteps: Int = 0,
         val hcSleep: Float = 0f,
-        val windowCheckIn: CheckInEntity? = null,
-        val canCheckIn: Boolean = true,
-        val cooldownMs: Long = 0L,
-        val streak: Int = 0,
-        val longest: Int = 0,
-        val weekDates: Set<LocalDate> = emptySet(),
+        val hcStepsKnown: Boolean = false,
+        val hcSleepKnown: Boolean = false,
     )
 
     private val slow = MutableStateFlow<Slow?>(null)
     private var loadJob: Job? = null
 
     init {
-        // Today's Room rows (re-keyed when the date rolls over) + the slow
-        // snapshot. Room re-emits on every write to a table, even a no-op
-        // one, so the pair is de-duplicated (data-class equality) to keep a
-        // write in publish() from looping.
+        // Today's Room rows (re-keyed when the day rolls over at 04:00), the
+        // Health Connect snapshot and the streak. Room re-emits on every
+        // write to a table, even a no-op one, so the triple is de-duplicated
+        // (data-class equality) to keep a write in publish() from looping.
         viewModelScope.launch {
             DayClock.todayIsoFlow()
                 .flatMapLatest { today ->
@@ -169,61 +172,43 @@ class DashboardViewModel(
                     ) { u, ci, water, meals, workouts -> Local(u, ci, water, meals, workouts) }
                 }
                 .combine(slow.filterNotNull()) { local, s -> local to s }
+                .combine(streakRepo.snapshots()) { (local, s), snap -> Triple(local, s, snap) }
                 .distinctUntilChanged()
-                .collectLatest { (local, s) -> publish(local, s) }
-        }
-        // A saved check-in moves the cooldown, the streak and the week dots.
-        viewModelScope.launch {
-            repo.getCheckInForCurrentWindowFlow()
-                .distinctUntilChanged()
-                .collect { load() }
+                .collectLatest { (local, s, snap) -> publish(local, s, snap) }
         }
     }
 
     fun load() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            val user = repo.getUserOnce()
-            val (canCheckIn, msRemaining) = repo.checkInCooldownStatus()
-            val monday = DayClock.today().with(DayOfWeek.MONDAY)
-            val weekDates = repo.getCheckInsInRange(monday, monday.plusDays(6))
-                .mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }
-                .toSet()
-
             // First paint comes from the local DB alone. A cold Health Connect
             // binder can take a second or two to answer; the rings then glide
             // from the checked-in values to the live ones instead of the page
             // sitting empty.
-            val base = (slow.value ?: Slow(streak = user?.currentStreak ?: 0, longest = user?.longestStreak ?: 0))
-                .copy(
-                    windowCheckIn = repo.getCheckInForCurrentWindow(),
-                    canCheckIn    = canCheckIn,
-                    cooldownMs    = msRemaining,
-                    weekDates     = weekDates
-                )
-            slow.value = base
-
+            if (slow.value == null) slow.value = Slow()
+            streakRepo.refreshCache()
             val healthData = healthConnectManager.readAll()
-            val streakResult = StreakManager.evaluate(repo)
-            slow.value = base.copy(
-                hcAvailable = healthData.isAvailable,
+            slow.value = Slow(
+                hcAvailable  = healthData.isAvailable,
                 // Installed AND granted. Drives the "Connect Health Connect" card.
-                hcConnected = healthData.isAvailable && healthConnectManager.hasAllPermissions(),
-                hcSteps     = if (healthData.isAvailable) healthData.stepsToday else 0,
-                hcSleep     = if (healthData.isAvailable) healthData.sleepLastNightHours else 0f,
-                streak      = streakResult.current,
-                longest     = streakResult.longest
+                hcConnected  = healthData.isAvailable && healthConnectManager.hasAllPermissions(),
+                hcSteps      = healthData.stepsToday,
+                hcSleep      = healthData.sleepLastNightHours,
+                hcStepsKnown = healthData.stepsKnown,
+                hcSleepKnown = healthData.sleepKnown,
             )
         }
     }
 
-    private suspend fun publish(l: Local, s: Slow) {
+    private suspend fun publish(l: Local, s: Slow, snap: StreakSnapshot) {
         val ci = l.checkIn
         // Health Connect wins when it actually has data; otherwise what the
         // user entered during check-in, so a 0-reading from HC doesn't wipe
         // out manually entered sleep/steps.
-        val steps = if (s.hcSteps > 0) s.hcSteps else (ci?.steps ?: 0)
-        val sleep = if (s.hcSleep > 0f) s.hcSleep else (ci?.sleepHours ?: 0f)
+        val steps = if (s.hcStepsKnown) s.hcSteps else (ci?.steps ?: 0)
+        val sleep = if (s.hcSleepKnown) s.hcSleep else (ci?.sleepHours ?: 0f)
+        val stepsKnown = s.hcStepsKnown || (ci?.steps ?: 0) > 0
+        val sleepKnown = s.hcSleepKnown || (ci != null && ci.sleepHours > 0f)
         // Before the check-in, food comes from the meals logged so far.
         val food  = ci?.foodQuality ?: MealQuality.forDay(l.meals.map { it.quality })?.key
         val score = HealthScore.compute(ci, steps, sleep, l.user, water = l.water, food = food)
@@ -237,24 +222,38 @@ class DashboardViewModel(
             viewModelScope.launch { FirebaseSync.syncCheckIn(synced) }
         }
 
+        val tip = Tips.pick(
+            TipInput(
+                steps      = steps,
+                stepsKnown = stepsKnown,
+                sleep      = sleep,
+                sleepKnown = sleepKnown,
+                stepGoal   = l.user?.stepGoal ?: 10_000,
+                water      = l.water,
+                waterGoal  = (l.user?.waterGoalGlasses ?: 8).coerceAtLeast(1),
+                checkIn    = ci,
+                focus      = FocusArea.parse(l.user?.goals),
+                hour       = DayClock.localTime().hour,
+                dayIndex   = snap.today.toEpochDay(),
+            )
+        )
+
         uiState = DashboardUiState(
             user                   = l.user,
             todayCheckIn           = ci,
-            windowCheckIn          = s.windowCheckIn,
             waterToday             = l.water,
             mealsToday             = l.meals,
             activeMinutesToday     = l.workouts.filter { it.endedAt != null }.sumOf { it.durationMin },
             stepsToday             = steps,
             sleepHours             = sleep,
-            streak                 = s.streak,
-            longestStreak          = s.longest,
-            aiTip                  = generateTip(steps, sleep, ci, l.user),
+            stepsKnown             = stepsKnown,
+            sleepKnown             = sleepKnown,
+            streak                 = snap,
+            aiTip                  = tip,
             healthScore            = score,
             healthConnectAvailable = s.hcAvailable,
             healthConnectConnected = s.hcConnected,
-            canCheckIn             = s.canCheckIn,
-            cooldownMsRemaining    = s.cooldownMs,
-            weekCheckInDates       = s.weekDates,
+            canCheckIn             = ci == null,
             loaded                 = true
         )
     }
@@ -270,27 +269,23 @@ class DashboardViewModel(
         logRepo.logActivity(type, minutes)
     }
 
-    private fun generateTip(steps: Int, sleep: Float, ci: CheckInEntity?, user: UserEntity?): String {
-        val goal = user?.stepGoal ?: 10_000
-        val pct  = if (goal > 0) steps.toFloat() / goal else 0f
-        return when {
-            sleep < 6   -> "🌙 You slept under 6 hours. Even a 20-min nap can help recovery."
-            pct < 0.3   -> "🚶 You've only hit ${(pct * 100).toInt()}% of your step goal. A 10-min walk after each meal adds up fast."
-            pct > 0.8   -> "🏆 Amazing! You're at ${(pct * 100).toInt()}% of your step goal. Finish strong today!"
-            ci?.foodQuality == "skip" -> "🥗 You mentioned skipping a meal. Try a light snack — your body needs fuel."
-            ci?.moodScore != null && ci.moodScore <= 1 -> "💙 Mood seems low today. A short walk outside can genuinely lift your spirits."
-            else        -> "💡 You're doing well! Consistency is the key to lasting health. Keep it up."
-        }
+    /** Changes only the fern's look; locked species can't be chosen. */
+    fun chooseSpecies(species: FernSpecies) = viewModelScope.launch {
+        val snap = uiState.streak ?: return@launch
+        if (species !in snap.fern.unlocked) return@launch
+        val current = Appearance.parse(snap.user?.appearance)
+        repo.setAppearance(current.copy(species = species.key).toJson())
     }
 
     class Factory(
         val repo: AppRepository,
         val logRepo: LogRepository,
-        val healthConnectManager: HealthConnectManager
+        val healthConnectManager: HealthConnectManager,
+        val streakRepo: StreakRepository,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(c: Class<T>) =
-            DashboardViewModel(repo, logRepo, healthConnectManager) as T
+            DashboardViewModel(repo, logRepo, healthConnectManager, streakRepo) as T
     }
 }
 
@@ -310,12 +305,21 @@ private val SleepEnd   = Color(0xFFC4B5FD)
 fun DashboardScreen(
     viewModel: DashboardViewModel,
     onNavigateCheckIn: () -> Unit,
+    onCheckInYesterday: () -> Unit,
     onNavigateProfile: () -> Unit,
-    onConnectHealthConnect: () -> Unit = {}
+    onConnectHealthConnect: () -> Unit = {},
+    /** Notifications are off for the app: offer to turn reminders on. */
+    remindersOff: Boolean = false,
+    onTurnOnReminders: () -> Unit = {},
+    onDismissReminders: () -> Unit = {},
+    /** First open after updating from 1.4: introduce the fern once. */
+    showFernIntro: Boolean = false,
+    onFernIntroSeen: () -> Unit = {},
 ) {
     val s = viewModel.uiState
     var showMealDialog by remember { mutableStateOf(false) }
     var showActivityDialog by remember { mutableStateOf(false) }
+    var showFernSheet by remember { mutableStateOf(false) }
 
     // Refresh on resume — picks up changes from CheckIn, Profile, Notifications
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -325,15 +329,6 @@ fun DashboardScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // Ticker: while locked, refresh every minute so the countdown text stays
-    // accurate and the card auto-unlocks the moment the cooldown clears.
-    LaunchedEffect(s.canCheckIn) {
-        while (!viewModel.uiState.canCheckIn) {
-            kotlinx.coroutines.delay(60_000L)
-            viewModel.load()
-        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -375,22 +370,24 @@ fun DashboardScreen(
             modifier       = Modifier.staggeredEnter(2)
         )
 
-        StreakCard(
-            streak     = s.streak,
-            longest    = s.longestStreak,
-            weekDates  = s.weekCheckInDates,
-            canCheckIn = s.canCheckIn,
-            modifier   = Modifier.staggeredEnter(3)
-        )
+        s.streak?.let { snap ->
+            FernCard(
+                snap               = snap,
+                onOpen             = { showFernSheet = true },
+                onCheckInYesterday = onCheckInYesterday,
+                modifier           = Modifier.staggeredEnter(3)
+            )
+        }
 
         CheckInCard(
-            canCheckIn   = s.canCheckIn,
-            hasCheckedIn = s.windowCheckIn != null,
-            msRemaining  = s.cooldownMsRemaining,
-            lastCheckInMs = s.windowCheckIn?.timestamp,
-            onClick      = onNavigateCheckIn,
-            modifier     = Modifier.staggeredEnter(4)
+            checkedIn = s.todayCheckIn != null,
+            onClick   = onNavigateCheckIn,
+            modifier  = Modifier.staggeredEnter(4)
         )
+
+        if (remindersOff) {
+            RemindersOffCard(onTurnOnReminders, onDismissReminders, Modifier.staggeredEnter(5))
+        }
 
         if (s.aiTip.isNotEmpty()) {
             TipCard(s.aiTip, Modifier.staggeredEnter(5))
@@ -412,7 +409,7 @@ fun DashboardScreen(
     if (showMealDialog) {
         MealLogDialog(
             existing    = null,
-            initialType = MealType.forHour(java.time.LocalTime.now().hour),
+            initialType = MealType.forHour(DayClock.localTime().hour),
             onSave      = { type, name, quality, _ ->
                 viewModel.saveMeal(type, name, quality)
                 showMealDialog = false
@@ -431,6 +428,13 @@ fun DashboardScreen(
             onDelete  = null,
             onDismiss = { showActivityDialog = false }
         )
+    }
+    val snap = s.streak
+    if (showFernSheet && snap != null) {
+        FernSheet(snap, onChoose = viewModel::chooseSpecies, onDismiss = { showFernSheet = false })
+    }
+    if (showFernIntro && snap != null && s.loaded) {
+        FernIntroDialog(snap, onDismiss = onFernIntroSeen)
     }
 
     // Status-bar scrim: cards scrolling up fade out under the clock/icons.
@@ -462,7 +466,7 @@ private fun DashHeader(name: String?, onAvatar: () -> Unit, modifier: Modifier =
         // 320dp devices or at 200% font scale.
         Column(Modifier.weight(1f)) {
             Text(
-                LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US)).uppercase(Locale.US),
+                DayClock.today().format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US)).uppercase(Locale.US),
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted,
                 maxLines = 1,
@@ -599,8 +603,16 @@ private fun RingsCard(s: DashboardUiState, modifier: Modifier = Modifier) {
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth()) {
                 RingLegend("Water", "$water/$waterGoal", waterP, WaterEnd)
-                RingLegend("Steps", compactSteps(s.stepsToday), stepsP, StepsEnd)
-                RingLegend("Sleep", "%.1fh".format(s.sleepHours), sleepP, SleepEnd)
+                // Unknown isn't zero: no step or sleep source shows a dash and
+                // where to fill it in, never a 0% to feel bad about.
+                RingLegend(
+                    "Steps", if (s.stepsKnown) compactSteps(s.stepsToday) else "—", stepsP, StepsEnd,
+                    caption = if (s.stepsKnown) null else if (s.healthConnectAvailable) "Connect" else "At check-in"
+                )
+                RingLegend(
+                    "Sleep", if (s.sleepKnown) "%.1fh".format(s.sleepHours) else "—", sleepP, SleepEnd,
+                    caption = if (s.sleepKnown) null else if (s.healthConnectAvailable) "Connect" else "At check-in"
+                )
             }
         }
     }
@@ -719,7 +731,7 @@ private fun compactSteps(steps: Int): String =
     if (steps >= 10_000) "%.1fk".format(steps / 1000f) else "%,d".format(steps)
 
 @Composable
-private fun RowScope.RingLegend(label: String, value: String, progress: Float, color: Color) {
+private fun RowScope.RingLegend(label: String, value: String, progress: Float, color: Color, caption: String? = null) {
     val done = progress >= 1f
     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -737,189 +749,42 @@ private fun RowScope.RingLegend(label: String, value: String, progress: Float, c
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            if (done) "✓ Goal" else "${(progress.coerceIn(0f, 1f) * 100).roundToInt()}%",
+            caption ?: if (done) "✓ Goal" else "${(progress.coerceIn(0f, 1f) * 100).roundToInt()}%",
             style = MaterialTheme.typography.labelMedium,
-            color = color,
+            color = if (caption != null) TextMuted else color,
             maxLines = 1
         )
     }
 }
 
-// ── Streak + week chain ──────────────────────────────────────────────────────
-@Composable
-private fun StreakCard(
-    streak: Int,
-    longest: Int,
-    weekDates: Set<LocalDate>,
-    canCheckIn: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val accent = when {
-        streak == 0 -> Green
-        streak < 7  -> Amber
-        else        -> Gold
-    }
-    val shown by rememberCountUp(streak, durationMs = 900, delayMs = 300)
-
-    GlassCard(modifier.fillMaxWidth().padding(horizontal = 20.dp), tint = accent) {
-        Column(Modifier.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FlameBadge(StreakManager.badge(streak), accent, lively = streak > 0)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            shown.toString(),
-                            style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = TABULAR),
-                            color = accent,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "day streak",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            modifier = Modifier.padding(bottom = 4.dp),
-                            maxLines = 1
-                        )
-                    }
-                    Text(
-                        StreakManager.message(streak),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("BEST", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                    Text(
-                        longest.toString(),
-                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = TABULAR),
-                        color = TextPrimary
-                    )
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-            WeekChain(weekDates, accent, pulseToday = canCheckIn)
-        }
-    }
-}
-
+// ── Check-in CTA ─────────────────────────────────────────────────────────────
 /**
- * Mon–Sun "don't break the chain" row. Checked-in days are filled and glow,
- * consecutive ones are joined by a bar, and today pulses while a check-in is
- * still available.
+ * Before today's check-in: the glowing call to action. After it: a quiet
+ * card that reopens the check-in to edit it — there is no lock any more.
  */
 @Composable
-private fun WeekChain(dates: Set<LocalDate>, accent: Color, pulseToday: Boolean) {
-    val today  = LocalDate.now()
-    val monday = today.with(DayOfWeek.MONDAY)
-    val days   = (0..6).map { monday.plusDays(it.toLong()) }
-    val done   = days.map { it in dates }
-    val pulse  = rememberBreath(1500, "todayPulse")
-    val dot    = 30.dp
-
-    Box(Modifier.fillMaxWidth()) {
-        Canvas(Modifier.matchParentSize()) {
-            val cell = size.width / 7f
-            val cy   = dot.toPx() / 2f
-            val r    = dot.toPx() / 2f
-            for (i in 0 until 6) {
-                if (done[i] && done[i + 1]) {
-                    drawLine(
-                        brush = Brush.horizontalGradient(listOf(accent.copy(alpha = 0.8f), accent.copy(alpha = 0.8f))),
-                        start = Offset(cell * (i + 0.5f) + r - 2f, cy),
-                        end   = Offset(cell * (i + 1.5f) - r + 2f, cy),
-                        strokeWidth = 4.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth()) {
-            days.forEachIndexed { i, d ->
-                val isToday  = d == today
-                val isFuture = d.isAfter(today)
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(dot), contentAlignment = Alignment.Center) {
-                        when {
-                            done[i] -> Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .circleGlow(accent, 10.dp) { 0.55f }
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(listOf(accent, lerp(accent, Color.White, 0.35f)))),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Check, null, tint = Color(0xFF0A1220), modifier = Modifier.size(17.dp))
-                            }
-                            isToday -> Canvas(Modifier.fillMaxSize()) {
-                                val a = if (pulseToday) 0.35f + 0.65f * pulse.value else 0.5f
-                                drawCircle(accent.copy(alpha = 0.10f * a), size.minDimension / 2f)
-                                drawCircle(accent.copy(alpha = a), size.minDimension / 2f - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
-                                drawCircle(accent.copy(alpha = a), 3.dp.toPx())
-                            }
-                            else -> Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = if (isFuture) 0.03f else 0.05f))
-                                    .border(1.dp, Color.White.copy(alpha = if (isFuture) 0.06f else 0.12f), CircleShape)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        d.dayOfWeek.name.take(1),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = when {
-                            isToday  -> accent
-                            isFuture -> TextDim
-                            else     -> TextMuted
-                        },
-                        fontWeight = if (isToday) FontWeight.ExtraBold else FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ── Check-in CTA ─────────────────────────────────────────────────────────────
-@Composable
 private fun CheckInCard(
-    canCheckIn: Boolean,
-    hasCheckedIn: Boolean,
-    msRemaining: Long,
-    lastCheckInMs: Long?,
+    checkedIn: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (!canCheckIn) {
-        // Non-interactive info card: no onClick, no chevron, no ripple.
-        val progress = lastCheckInMs?.let {
-            val elapsed = (System.currentTimeMillis() - it).coerceAtLeast(0L)
-            elapsed.toFloat() / (elapsed + msRemaining).coerceAtLeast(1L)
-        } ?: 0f
-        GlassCard(modifier.fillMaxWidth().padding(horizontal = 20.dp), tint = Lavender) {
+    if (checkedIn) {
+        GlassCard(modifier.fillMaxWidth().padding(horizontal = 20.dp), tint = Lavender, onClick = onClick) {
             Row(
                 Modifier.padding(18.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CountdownRing(progress, Lavender, Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.Check, null, tint = Lavender, modifier = Modifier.size(22.dp))
-                }
+                IconOrb(Lavender) { Icon(Icons.Rounded.Check, null, tint = Lavender) }
                 Column(Modifier.weight(1f)) {
-                    Text("Checked in for today", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("Checked in today", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     Text(
-                        "Next check-in in ${formatRemaining(msRemaining)}",
+                        "Tap to change an answer",
                         style = MaterialTheme.typography.bodySmall,
                         color = Lavender
                     )
                 }
+                Icon(Icons.Rounded.Edit, contentDescription = "Edit today's check-in", tint = Lavender)
             }
         }
         return
@@ -963,7 +828,7 @@ private fun CheckInCard(
             Column(Modifier.weight(1f)) {
                 Text("Daily check-in", style = MaterialTheme.typography.titleLarge, color = ink)
                 Text(
-                    if (hasCheckedIn) "Update today's check-in" else "How are you feeling today? · 1 min",
+                    "How are you feeling today? · 1 min",
                     style = MaterialTheme.typography.bodySmall,
                     color = ink.copy(alpha = 0.75f)
                 )
@@ -973,6 +838,33 @@ private fun CheckInCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = ink, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+// ── Reminders are off ────────────────────────────────────────────────────────
+/** Notifications are blocked: reminders and the streak heads-up can't arrive. */
+@Composable
+private fun RemindersOffCard(onTurnOn: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    GlassCard(modifier.fillMaxWidth().padding(horizontal = 20.dp), tint = Gold) {
+        Row(
+            Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            IconOrb(Gold) { Icon(Icons.Rounded.NotificationsActive, null, tint = Gold) }
+            Column(Modifier.weight(1f).clickable(onClickLabel = "Turn on reminders", onClick = onTurnOn)) {
+                Text("Turn on reminders", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(
+                    "Notifications are off, so check-in reminders and the evening " +
+                        "heads-up before your streak ends can't reach you.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted
+                )
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Rounded.Close, contentDescription = "Not now", tint = TextMuted)
             }
         }
     }

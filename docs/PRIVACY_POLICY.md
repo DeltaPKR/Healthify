@@ -1,7 +1,7 @@
 # Fernday — Privacy Policy
 
 **Effective date:** 2026-05-18
-**Last updated:** 2026-10-05
+**Last updated:** 2026-11-03
 **App:** Fernday (`com.DeltaPKR.Healthify`)
 **Publisher:** DeltaPKR
 **Contact:** deltapkr.developer@gmail.com
@@ -18,7 +18,10 @@ and your rights regarding that information.
 During onboarding and daily check-ins you may enter:
 
 - **Profile basics:** display name, age, gender, height, weight
-- **Health context:** existing health conditions, personal wellness goals
+- **Focus areas:** what you want help with (for example hydration or sleep),
+  picked in onboarding. Fernday no longer asks about health conditions:
+  versions up to 1.4.2 did, and 1.5.0 deletes those answers from your
+  device and from the cloud copy.
 - **Wellness goals:** daily step goal, water-intake goal, sleep-hours goal
 - **Daily check-ins:** mood score (0–4), water glasses, food-quality tag,
   sleep hours, day rating (1–5)
@@ -54,8 +57,8 @@ record types from Android Health Connect:
 
 | Health Connect record | Used for                                                                 |
 |-----------------------|--------------------------------------------------------------------------|
-| Steps                 | Today's step count on the home dashboard, measured against your step goal, and one of the two automatic inputs to your daily wellness score |
-| Sleep sessions        | Last night's total sleep hours on the home dashboard, and the second automatic input to your daily wellness score |
+| Steps                 | The day's step count (a Fernday day runs 04:00 to 04:00) on the home dashboard, measured against your step goal, and one of the two automatic inputs to your daily wellness score |
+| Sleep sessions        | Last night's total sleep hours (sessions between 18:00 the day before and 18:00) on the home dashboard, and the second automatic input to your daily wellness score |
 
 These are the only two Health Connect record types Fernday reads. It
 does **not** read heart rate, distance, active calories, weight,
@@ -94,8 +97,14 @@ stay until you delete them in Health Connect.
 - **Crash diagnostics (release builds only).** If the app crashes, Firebase
   Crashlytics records the stack trace, Android version, device model, and the
   anonymous UID above. No screen contents and no health data are included.
-- **Firebase Analytics events.** Aggregated, non-PII usage events (e.g. "user
-  completed a check-in"). No free-text inputs are sent.
+- **Firebase Analytics events.** A few anonymous usage events: onboarding
+  completed (how many focus areas, whether notifications and Health Connect
+  were turned on), check-in completed (whether it was late or an edit, and
+  the streak length as a range such as "7-13"), and streak freeze used.
+  Firebase also counts app opens and sessions on its own. Never a health
+  value, never anything you type.
+- **You can turn both off.** Profile → Privacy → "Share anonymous usage &
+  crash reports" stops analytics events and crash reports.
 - **Food searches and barcodes.** When you search for a food or look up a
   barcode, the search text or barcode is sent to Open Food Facts (see §4).
   Fernday keeps no history of your searches beyond the foods you choose
@@ -147,7 +156,7 @@ servers. The summary numbers derived from it (e.g. step count for a given
 day) are mirrored to Firestore as part of the daily check-in record.
 
 Android cloud backup (Auto Backup) and device-to-device transfer
-**deliberately exclude** the app's database and Firebase installation files via
+**deliberately exclude** the app's database, its settings file and Firebase installation files via
 the rules in `res/xml/backup_rules.xml` and `res/xml/data_extraction_rules.xml`.
 Your health data does not roam through Google account backup.
 

@@ -44,6 +44,11 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.healthify.app.data.db.UserEntity
 import com.healthify.app.BuildConfig
+import com.healthify.app.HealthifyApp
+import com.healthify.app.analytics.Analytics
+import com.healthify.app.focus.FocusArea
+import com.healthify.app.notifications.StreakAlarm
+import com.healthify.app.time.DayClock
 import com.healthify.app.data.repository.AppRepository
 import com.healthify.app.firebase.CloudSyncState
 import com.healthify.app.firebase.FirebaseSync
@@ -325,20 +330,24 @@ fun ProfileScreen(
                 }
             }
 
-            // ── Conditions ───────────────────────────────────────────────
-            val conditions = u.conditions.split(",")
-                .map { it.trim() }.filter { it.isNotEmpty() }
-            if (conditions.isNotEmpty()) {
-                SectionLabel("Health conditions")
-                ChipFlow(conditions, color = Coral, dim = CoralDim)
+            // ── Focus (picked in onboarding; tips and presets follow it) ──
+            val focus = FocusArea.parse(u.goals)
+            if (focus.isNotEmpty()) {
+                SectionLabel("Your focus")
+                ChipFlow(FocusArea.entries.filter { it in focus }.map { "${it.emoji} ${it.label}" }, color = Green, dim = GreenDim)
             }
 
-            // ── Wellness Goals ───────────────────────────────────────────
-            val goals = u.goals.split(",")
-                .map { it.trim() }.filter { it.isNotEmpty() }
-            if (goals.isNotEmpty()) {
-                SectionLabel("Wellness goals")
-                ChipFlow(goals, color = Green, dim = GreenDim)
+            // ── Privacy ──────────────────────────────────────────────────
+            SectionLabel("Privacy")
+            GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                AnalyticsRow(Modifier.padding(18.dp))
+            }
+
+            if (BuildConfig.DEBUG) {
+                SectionLabel("Debug")
+                GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), tint = Gold) {
+                    DebugTools(Modifier.padding(18.dp))
+                }
             }
 
             // ── About ────────────────────────────────────────────────────
@@ -378,7 +387,7 @@ fun ProfileScreen(
                     Column(Modifier.weight(1f)) {
                         Text("Re-do onboarding", color = Coral,
                             style = MaterialTheme.typography.titleMedium)
-                        Text("Update your name, body metrics, conditions and goals",
+                        Text("Update your name, focus, daily targets and reminders",
                             style = MaterialTheme.typography.bodySmall, color = TextMuted)
                     }
                     Icon(Icons.Default.ChevronRight, null, tint = Coral)
@@ -666,10 +675,16 @@ private fun CloudSyncRow() {
         }
     Column(modifier = rowMod) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("☁️ Cloud sync", style = MaterialTheme.typography.bodyMedium,
+            Text("☁️ Cloud copy", style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f), color = TextPrimary)
             Text(state.label, style = MaterialTheme.typography.titleMedium, color = valueColor)
         }
+        // One-way: say so, so nobody counts on it to move to a new phone.
+        Text(
+            "A one-way copy under an anonymous ID. Restoring it on a new phone isn't available yet.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextMuted
+        )
         if (state == CloudSyncState.ERROR) {
             Spacer(Modifier.height(4.dp))
             Text(
@@ -827,7 +842,7 @@ private fun DeleteDataRow() {
                 } catch (_: android.content.ActivityNotFoundException) {
                     Toast.makeText(
                         ctx,
-                        "No email app found — visit deltapkr.github.io/Healthify/delete-data/",
+                        "No email app found — write to deltapkr.developer@gmail.com",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -886,3 +901,61 @@ private fun ChipFlow(items: List<String>, color: Color, dim: Color) {
 }
 
 
+
+/** Anonymous usage events and crash reports, on by default; see [Analytics]. */
+@Composable
+private fun AnalyticsRow(modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(Analytics.enabled(ctx)) }
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("📊 Share anonymous usage & crash reports", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            Text(
+                "App opens, check-ins and streak freezes, plus crash details. Never your health values or anything you type.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = on,
+            onCheckedChange = { on = it; Analytics.setEnabled(ctx, it) },
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Green)
+        )
+    }
+}
+
+/**
+ * Debug builds only: shift "now" to test the 04:00 rollover, grace until
+ * noon and streak freezes, and fire the streak heads-up on demand. The
+ * offset lives in memory and resets when the process dies.
+ */
+@Composable
+private fun DebugTools(modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var offsetMs by remember { mutableLongStateOf(DayClock.testOffsetMs) }
+    fun shift(ms: Long) {
+        offsetMs = if (ms == 0L) 0L else offsetMs + ms
+        DayClock.testOffsetMs = offsetMs
+        scope.launch { HealthifyApp.instance.streakRepository.refreshCache() }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Keyed on the offset so the line redraws after each shift.
+        key(offsetMs) {
+            Text(
+                "Now: ${DayClock.now().atZone(DayClock.zone()).toLocalDateTime().toString().take(16)} · " +
+                    "day ${DayClock.todayIso()}${if (DayClock.graceOpen()) " · grace open" else ""}",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GhostButton("+1 h", { shift(3_600_000L) }, Modifier.weight(1f), height = 40.dp)
+            GhostButton("+1 day", { shift(86_400_000L) }, Modifier.weight(1f), height = 40.dp)
+            GhostButton("Reset", { shift(0L) }, Modifier.weight(1f), height = 40.dp)
+        }
+        GhostButton("Fire streak heads-up", { scope.launch { StreakAlarm.fire(ctx, force = true) } },
+            Modifier.fillMaxWidth(), height = 40.dp)
+    }
+}
