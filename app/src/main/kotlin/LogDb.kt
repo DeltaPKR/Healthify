@@ -118,6 +118,33 @@ interface MealDao {
     @Delete
     suspend fun delete(meal: MealEntryEntity)
 
+    /** Everything logged before, once each and as it was last logged, newest first. */
+    @Query(
+        """SELECT m.* FROM meal_entries m JOIN (
+               SELECT MAX(id) AS lastId FROM meal_entries WHERE name != '' AND quality != 'skip'
+               GROUP BY CASE WHEN foodItemId IS NOT NULL THEN 'f:' || foodItemId ELSE 'n:' || LOWER(name) END
+           ) u ON u.lastId = m.id ORDER BY m.id DESC LIMIT :limit"""
+    )
+    fun recentDistinctFlow(limit: Int): Flow<List<MealEntryEntity>>
+
+    /** The last time a food was logged. */
+    @Query("SELECT * FROM meal_entries WHERE foodItemId = :foodId ORDER BY id DESC LIMIT 1")
+    suspend fun lastOfFood(foodId: Long): MealEntryEntity?
+
+    /** The latest day before [before], and not before [from], with something in a slot. */
+    @Query(
+        """SELECT MAX(date) FROM meal_entries
+           WHERE mealType = :type AND date < :before AND date >= :from AND quality != 'skip'"""
+    )
+    suspend fun lastDateWith(type: String, before: String, from: String): String?
+
+    @Query("SELECT * FROM meal_entries WHERE date = :date AND mealType = :type AND quality != 'skip' ORDER BY loggedAt, id")
+    suspend fun forSlot(date: String, type: String): List<MealEntryEntity>
+
+    /** A deleted food's meals keep their numbers; only the link goes. */
+    @Query("UPDATE meal_entries SET foodItemId = NULL WHERE foodItemId = :foodId")
+    suspend fun unlinkFood(foodId: Long)
+
     /**
      * The meals logged most often into a slot since [since], each as it was
      * last logged. A food counts once however its name was edited.

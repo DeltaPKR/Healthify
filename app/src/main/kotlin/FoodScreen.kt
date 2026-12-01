@@ -12,10 +12,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,14 +39,22 @@ import com.healthify.app.data.db.UserEntity
 import com.healthify.app.data.repository.AppRepository
 import com.healthify.app.data.repository.LogRepository
 import com.healthify.app.firebase.FirebaseSync
+import com.healthify.app.logs.LogSource
 import com.healthify.app.logs.MealQuality
 import com.healthify.app.logs.MealType
 import com.healthify.app.nutrition.NutritionTargets
 import com.healthify.app.nutrition.Portion
 import com.healthify.app.nutrition.totals
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.Sounds
 import com.healthify.app.time.DayClock
+import com.healthify.app.ui.calendar.DayNavigator
 import com.healthify.app.ui.logs.MealLogDialog
+import com.healthify.app.ui.logs.WaterSheet
+import com.healthify.app.ui.snack.Snacks
 import com.healthify.app.ui.theme.*
+import com.healthify.app.units.UnitSystem
+import com.healthify.app.units.Units
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -55,8 +62,8 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** How many days back the Food tab can page (today + 6 = one week). */
-private const val MAX_DAYS_BACK = 6
+/** How far back the Food tab goes. */
+private const val MAX_DAYS_BACK = 365
 
 /**
  * Meals by slot for today or one of the last [MAX_DAYS_BACK] days. The
@@ -77,7 +84,26 @@ fun FoodScreen(
     val user by remember { repo.getUser() }.collectAsState(initial = null)
     val counting = user?.countCalories == true
     val scope = rememberCoroutineScope()
+    val haptics = rememberHaptics()
     var editing by remember { mutableStateOf<MealEntryEntity?>(null) }
+    val water by remember(date) { logRepo.waterTotalFlow(date) }.collectAsState(initial = 0)
+    var showWater by remember { mutableStateOf(false) }
+    // What each still-empty slot held the last time it was used.
+    val again by produceState(emptyMap<MealType, List<MealEntryEntity>>(), date, meals) {
+        val list = meals ?: return@produceState
+        value = MealType.entries
+            .filter { type -> type != MealType.SNACK && list.none { it.mealType == type.key } }
+            .associateWith { logRepo.lastSlot(it, date) }
+    }
+
+    fun copySlot(type: MealType, from: List<MealEntryEntity>) {
+        haptics.confirm()
+        Sounds.play(Sfx.POP)
+        scope.launch {
+            val copied = logRepo.copyMeals(from, type, date)
+            Snacks.undo("Added to ${type.label.lowercase()}", type.emoji) { copied.forEach { logRepo.deleteMeal(it) } }
+        }
+    }
     var showSettings by remember { mutableStateOf(false) }
     var settingsTurnOn by remember { mutableStateOf(false) }   // opened from "Count calories"
 
@@ -100,12 +126,13 @@ fun FoodScreen(
                 .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            DaySwitcher(
-                label   = dayLabel(date, today),
-                canBack = daysBack < MAX_DAYS_BACK,
-                canNext = daysBack > 0,
-                onBack  = { daysBack++ },
-                onNext  = { daysBack-- }
+            DayNavigator(
+                label       = dayLabel(date, today),
+                daysBack    = daysBack,
+                maxDaysBack = MAX_DAYS_BACK,
+                today       = LocalDate.parse(today),
+                accent      = Gold,
+                onDaysBack  = { daysBack = it }
             )
             val u = user
             if (counting && u != null) {
@@ -118,11 +145,25 @@ fun FoodScreen(
                     type     = type,
                     meals    = list.filter { it.mealType == type.key },
                     counting = counting,
+                    again    = again[type].orEmpty(),
+                    againFrom = again[type]?.firstOrNull()?.let { sameAsLabel(it.date, date) }.orEmpty(),
+                    onAgain  = { again[type]?.let { copySlot(type, it) } },
                     onAdd    = { onAddFood(type, date) },
                     onEdit   = { editing = it },
                     modifier = Modifier.staggeredEnter(1 + i)
                 )
             }
+            if (u != null) WaterCard(
+                glasses = water,
+                user    = u,
+                onOpen  = { showWater = true },
+                onChange = { by ->
+                    haptics.tick()
+                    Sounds.water(water, water + by, u.waterGoalGlasses.coerceAtLeast(1))
+                    scope.launch { logRepo.changeWater(by, LogSource.HOME, date) }
+                },
+                modifier = Modifier.staggeredEnter(5)
+            )
             Spacer(Modifier.height(LocalBottomBarClearance.current + 8.dp))
         }
     }
@@ -131,18 +172,24 @@ fun FoodScreen(
         MealLogDialog(
             existing    = meal,
             initialType = MealType.of(meal.mealType),
-            onSave      = { t, name, quality, grams ->
+            onSave      = { t, name, quality, grams, loggedAt ->
                 val resized = if (grams != null) Portion.rescale(meal, grams) else meal
-                scope.launch { logRepo.saveMeal(resized, t, name, quality) }
+                val timed = if (loggedAt != null) resized.copy(loggedAt = loggedAt) else resized
+                scope.launch { logRepo.saveMeal(timed, t, name, quality) }
                 editing = null
             },
             onDelete    = {
-                scope.launch { logRepo.deleteMeal(meal) }
+                Sounds.play(Sfx.REMOVE)
+                scope.launch {
+                    logRepo.deleteMeal(meal)
+                    Snacks.undo("${meal.name.ifBlank { "Meal" }} deleted", "🗑️") { logRepo.restoreMeal(meal) }
+                }
                 editing = null
             },
             onDismiss   = { editing = null }
         )
     }
+    if (showWater) WaterSheet(date, logRepo, repo) { showWater = false }
     if (showSettings) user?.let { u ->
         FoodSettingsDialog(
             user = u,
@@ -169,18 +216,44 @@ internal fun dayLabel(date: String, today: String = DayClock.todayIso()): String
     }
 }
 
+/** "Same as yesterday" / "Same as Monday" for the day a slot's meals would be copied from. */
+internal fun sameAsLabel(from: String, date: String): String {
+    val f = LocalDate.parse(from)
+    val d = LocalDate.parse(date)
+    val days = java.time.temporal.ChronoUnit.DAYS.between(f, d)
+    return when {
+        days == 1L && date == DayClock.todayIso() -> "Same as yesterday"
+        days == 1L -> "Same as the day before"
+        days < 7L  -> "Same as " + f.format(DateTimeFormatter.ofPattern("EEEE", Locale.US))
+        else       -> "Same as " + f.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))
+    }
+}
+
+/** A day's water under its meals: − and +, and the full sheet on a tap. */
 @Composable
-private fun DaySwitcher(label: String, canBack: Boolean, canNext: Boolean, onBack: () -> Unit, onNext: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack, enabled = canBack) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous day",
-                tint = if (canBack) TextPrimary else TextDim)
-        }
-        Text(label, style = MaterialTheme.typography.titleMedium, color = TextPrimary,
-            textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-        IconButton(onClick = onNext, enabled = canNext) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next day",
-                tint = if (canNext) TextPrimary else TextDim)
+private fun WaterCard(
+    glasses: Int,
+    user: UserEntity,
+    onOpen: () -> Unit,
+    onChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tint = Color(0xFF6FD6FF)
+    GlassCard(modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tint = tint, onClick = onOpen) {
+        Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("💧", fontSize = 22.sp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("$glasses of ${user.waterGoalGlasses} glasses", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(
+                    Units.formatVolume(glasses * user.glassMl, UnitSystem.of(user.unitSystem)),
+                    style = MaterialTheme.typography.bodySmall, color = TextMuted
+                )
+            }
+            IconButton(onClick = { onChange(-1) }, enabled = glasses > 0) {
+                Icon(Icons.Rounded.Remove, "Remove a glass", tint = if (glasses > 0) TextPrimary else TextDim)
+            }
+            IconButton(onClick = { onChange(1) }) { Icon(Icons.Rounded.Add, "Add a glass", tint = tint) }
         }
     }
 }
@@ -319,6 +392,10 @@ private fun MealSlotCard(
     type: MealType,
     meals: List<MealEntryEntity>,
     counting: Boolean,
+    /** While the slot is empty: what it held last time, and where that was. */
+    again: List<MealEntryEntity>,
+    againFrom: String,
+    onAgain: () -> Unit,
     onAdd: () -> Unit,
     onEdit: (MealEntryEntity) -> Unit,
     modifier: Modifier = Modifier
@@ -332,6 +409,9 @@ private fun MealSlotCard(
                 Spacer(Modifier.width(10.dp))
                 Text(type.label, style = MaterialTheme.typography.titleMedium, color = TextPrimary,
                     modifier = Modifier.weight(1f))
+                if (counting && meals.any { it.kcal != null }) {
+                    Text("%,d kcal".format(meals.totals().kcal), style = MaterialTheme.typography.labelLarge, color = TextMuted)
+                }
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(100.dp))
@@ -345,8 +425,29 @@ private fun MealSlotCard(
                 }
             }
             if (meals.isEmpty()) {
-                Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = TextDim,
+                if (again.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = TextDim,
                     modifier = Modifier.padding(start = 32.dp, top = 2.dp))
+                else Row(
+                    Modifier
+                        .padding(top = 8.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClickLabel = "Log the same again", onClick = onAgain)
+                        .background(Gold.copy(alpha = 0.08f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Replay, null, tint = Gold, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(againFrom, style = MaterialTheme.typography.labelLarge, color = Gold, maxLines = 1)
+                        Text(
+                            again.joinToString(", ") { it.name.ifBlank { MealQuality.of(it.quality)?.label ?: "Meal" } },
+                            style = MaterialTheme.typography.bodySmall, color = TextMuted,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
             meals.forEach { m ->
                 val q = MealQuality.of(m.quality)

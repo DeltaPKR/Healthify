@@ -1,5 +1,6 @@
 package com.healthify.app.food
 
+import androidx.room.withTransaction
 import com.healthify.app.data.db.AppDatabase
 import com.healthify.app.data.db.FoodItemEntity
 import kotlinx.coroutines.flow.Flow
@@ -9,11 +10,13 @@ import kotlinx.coroutines.flow.Flow
  * user's own foods) first, Open Food Facts second. Only foods the user
  * actually looks up by barcode or picks are stored.
  */
-class FoodRepository(db: AppDatabase, private val off: OpenFoodFactsClient) {
+class FoodRepository(private val db: AppDatabase, private val off: OpenFoodFactsClient) {
 
     private val dao = db.foodDao()
 
     fun recentFlow(): Flow<List<FoodItemEntity>> = dao.recentFlow()
+    suspend fun byId(id: Long): FoodItemEntity? = dao.byId(id)
+    suspend fun byBarcode(barcode: String): FoodItemEntity? = dao.byBarcode(barcode)
 
     suspend fun searchLocal(query: String): List<FoodItemEntity> =
         if (query.isBlank()) emptyList() else dao.searchLocal(query.trim())
@@ -47,8 +50,23 @@ class FoodRepository(db: AppDatabase, private val off: OpenFoodFactsClient) {
         }
     }
 
-    suspend fun createCustom(name: String, kcal100: Float?, barcode: String?): FoodItemEntity =
-        save(FoodItemEntity(source = FoodItemEntity.SOURCE_CUSTOM, name = name, kcal100 = kcal100, barcode = barcode))
+    suspend fun createCustom(food: CustomFood, barcode: String?): FoodItemEntity =
+        save(
+            FoodItemEntity(
+                source = FoodItemEntity.SOURCE_CUSTOM, name = food.name, barcode = barcode,
+                kcal100 = food.kcal100, protein100 = food.protein100, carbs100 = food.carbs100, fat100 = food.fat100,
+            )
+        )
+
+    /** Meals logged with it before keep the numbers they were logged with. */
+    suspend fun updateCustom(item: FoodItemEntity, edit: CustomFood): FoodItemEntity = item.copy(
+        name = edit.name, kcal100 = edit.kcal100, protein100 = edit.protein100, carbs100 = edit.carbs100, fat100 = edit.fat100,
+    ).also { dao.update(it) }
+
+    suspend fun deleteCustom(item: FoodItemEntity) = db.withTransaction {
+        db.mealDao().unlinkFood(item.id)
+        dao.delete(item)
+    }
 
     suspend fun markUsed(id: Long) = dao.markUsed(id, System.currentTimeMillis())
 

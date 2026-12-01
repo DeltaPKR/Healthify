@@ -116,6 +116,13 @@ object Portion {
         )
     }
 
+    /** True when [grams] is a whole number of quarter servings (give or take a rounding). */
+    fun isRoundServings(grams: Float, servingG: Float): Boolean {
+        if (servingG <= 0f) return false
+        val quarters = grams / servingG * 4f
+        return quarters >= 0.95f && kotlin.math.abs(quarters - quarters.roundToInt()) < 0.05f
+    }
+
     /** Starting suggestion for "how was it?" from the product's Nutri-Score. */
     fun suggestedQuality(nutriScore: String?): MealQuality? = when (nutriScore?.lowercase()) {
         "a", "b" -> MealQuality.WELL

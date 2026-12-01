@@ -1,5 +1,6 @@
 package com.healthify.app.ui.food
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -9,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,20 +42,43 @@ fun FoodAmountDialog(
     initialType: MealType,
     counting: Boolean,
     imperial: Boolean,
-    onSave: (type: MealType, grams: Float, quality: MealQuality) -> Unit,
+    /** [more]: stay and add something else. */
+    onSave: (type: MealType, grams: Float, quality: MealQuality, more: Boolean) -> Unit,
     onDismiss: () -> Unit,
+    /** How it was logged last time: the amount and quality start from there. */
+    last: MealEntryEntity? = null,
+    /** The user's own foods can be edited. */
+    onEdit: (() -> Unit)? = null,
 ) {
     val serving = food.servingSizeG
     val units = buildList {
         if (serving != null) add(AmountUnit.SERVING)
         add(AmountUnit.GRAMS); add(AmountUnit.OUNCES)
     }
-    var unit by remember { mutableStateOf(if (serving != null) AmountUnit.SERVING else if (imperial) AmountUnit.OUNCES else AmountUnit.GRAMS) }
+    val lastGrams = last?.grams?.takeIf { it > 0f }
+    var unit by remember {
+        mutableStateOf(
+            when {
+                // Last time's amount, in servings when it's a round number of them.
+                lastGrams != null && serving != null && Portion.isRoundServings(lastGrams, serving) -> AmountUnit.SERVING
+                lastGrams != null   -> if (imperial) AmountUnit.OUNCES else AmountUnit.GRAMS
+                serving != null     -> AmountUnit.SERVING
+                imperial            -> AmountUnit.OUNCES
+                else                -> AmountUnit.GRAMS
+            }
+        )
+    }
     var amount by remember {
-        mutableStateOf(when (unit) { AmountUnit.SERVING -> "1"; AmountUnit.GRAMS -> "100"; AmountUnit.OUNCES -> "3.5" })
+        mutableStateOf(
+            when (unit) {
+                AmountUnit.SERVING -> lastGrams?.let { Units.plain(it / (serving ?: it), 2) } ?: "1"
+                AmountUnit.GRAMS   -> lastGrams?.roundToInt()?.toString() ?: "100"
+                AmountUnit.OUNCES  -> lastGrams?.let { Units.plain(Units.gToOz(it), 1) } ?: "3.5"
+            }
+        )
     }
     var type by remember { mutableStateOf(initialType) }
-    var quality by remember { mutableStateOf(Portion.suggestedQuality(food.nutriScore)) }
+    var quality by remember { mutableStateOf(MealQuality.of(last?.quality) ?: Portion.suggestedQuality(food.nutriScore)) }
     val haptics = rememberHaptics()
 
     val value = amount.toFloatOrNull() ?: 0f
@@ -76,8 +101,18 @@ fun FoodAmountDialog(
             NutriScoreBadge(food.nutriScore)
         }
 
+        if (onEdit != null) Text(
+            "Edit this food",
+            style = MaterialTheme.typography.labelLarge, color = Gold,
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onEdit)
+                .padding(vertical = 6.dp)
+        )
+
         Spacer(Modifier.height(16.dp))
-        FieldLabel("Amount")
+        FieldLabel(if (lastGrams != null) "Amount (same as last time)" else "Amount")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(
                 value = amount,
@@ -131,7 +166,13 @@ fun FoodAmountDialog(
         }
 
         Spacer(Modifier.height(16.dp))
-        FieldLabel(if (food.nutriScore != null) "How was it? (suggested from Nutri-Score)" else "How was it?")
+        FieldLabel(
+            when {
+                quality == null                          -> "How was it? Pick one to log"
+                last == null && food.nutriScore != null  -> "How was it? (suggested from Nutri-Score)"
+                else                                     -> "How was it?"
+            }
+        )
         MealQuality.entries.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { q ->
@@ -142,14 +183,20 @@ fun FoodAmountDialog(
         }
 
         Spacer(Modifier.height(12.dp))
+        val ready = quality != null && grams in 1f..5000f
+        fun save(more: Boolean) = quality?.takeIf { ready }?.let {
+            haptics.confirm()
+            Sounds.play(Sfx.POP)
+            onSave(type, grams, it, more)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GhostButton("Cancel", onDismiss, Modifier.weight(1f))
+            GhostButton("Log & add more", { save(more = true) }, Modifier.weight(1.25f), color = if (ready) Gold else TextPrimary)
             GlowButton(
                 text = "Log it",
-                onClick = { quality?.let { haptics.confirm(); Sounds.play(Sfx.POP); onSave(type, grams, it) } },
+                onClick = { save(more = false) },
                 modifier = Modifier.weight(1f),
                 accent = Gold,
-                enabled = quality != null && grams in 1f..5000f,
+                enabled = ready,
                 height = 52.dp
             )
         }

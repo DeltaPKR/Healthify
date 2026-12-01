@@ -1,5 +1,6 @@
 package com.healthify.app.ui.logs
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -14,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -28,9 +30,16 @@ import com.healthify.app.logs.MealQuality
 import com.healthify.app.logs.MealType
 import com.healthify.app.sound.Sfx
 import com.healthify.app.sound.Sounds
+import com.healthify.app.time.DayClock
+import com.healthify.app.time.WellnessDay
+import com.healthify.app.ui.notifications.TimeStepper
+import com.healthify.app.ui.notifications.formatTime
 import com.healthify.app.ui.theme.*
 import com.healthify.app.units.Decimals
 import com.healthify.app.units.Units
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 
 // Dialogs shared by Home's quick-log row, the Food tab and the Move tab.
 
@@ -45,10 +54,13 @@ private const val MAX_MEAL_NAME = 60
 fun MealLogDialog(
     existing: MealEntryEntity?,
     initialType: MealType,
-    /** [grams] is the edited amount for a food-based entry, else null. */
-    onSave: (type: MealType, name: String, quality: MealQuality, grams: Float?) -> Unit,
+    /** [grams] is the edited amount for a food-based entry, [loggedAt] its changed time; else null. */
+    onSave: (type: MealType, name: String, quality: MealQuality, grams: Float?, loggedAt: Long?) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
+    /** New entries only: start from a meal logged before. */
+    initialName: String = "",
+    initialQuality: MealQuality? = null,
     /** New entries only: what this slot usually gets, and logging one of them again at once. */
     usual: (suspend (MealType) -> List<MealEntryEntity>)? = null,
     onRepeat: (MealEntryEntity, MealType) -> Unit = { _, _ -> },
@@ -57,8 +69,11 @@ fun MealLogDialog(
 ) {
     var type by remember { mutableStateOf(existing?.let { MealType.of(it.mealType) } ?: initialType) }
     val usualMeals by produceState(emptyList<MealEntryEntity>(), type) { value = usual?.invoke(type).orEmpty() }
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var quality by remember { mutableStateOf(MealQuality.of(existing?.quality)) }
+    var name by remember { mutableStateOf(existing?.name ?: initialName) }
+    var quality by remember { mutableStateOf(MealQuality.of(existing?.quality) ?: initialQuality) }
+    // When it was eaten, for an entry that already exists.
+    val loggedTime = remember { existing?.let { Instant.ofEpochMilli(it.loggedAt).atZone(DayClock.zone()).toLocalTime() } }
+    var time by remember { mutableStateOf(loggedTime) }
     // Food-based entries (logged from search/scan) can change their amount.
     var grams by remember { mutableStateOf(existing?.grams?.let { Units.plain(it, 0) } ?: "") }
     val haptics = rememberHaptics()
@@ -128,6 +143,11 @@ fun MealLogDialog(
             )
         }
 
+        time?.let { t ->
+            Spacer(Modifier.height(16.dp))
+            TimeField("Time", t.hour, t.minute, Gold) { h, m -> time = LocalTime.of(h, m) }
+        }
+
         Spacer(Modifier.height(16.dp))
         FieldLabel(if (quality == null) "How was it? Pick one to save" else "How was it?")
         MealQuality.entries.chunked(2).forEach { row ->
@@ -156,7 +176,10 @@ fun MealLogDialog(
                     quality?.let {
                         haptics.confirm()
                         Sounds.play(Sfx.POP)
-                        onSave(type, name.trim(), it, grams.toFloatOrNull())
+                        val newTime = time?.takeIf { t -> t != loggedTime && existing != null }?.let { t ->
+                            WellnessDay.instantOn(LocalDate.parse(existing!!.date), t.hour, t.minute, DayClock.zone()).toEpochMilli()
+                        }
+                        onSave(type, name.trim(), it, grams.toFloatOrNull(), newTime)
                     }
                 },
                 modifier = Modifier.weight(1f),
@@ -240,6 +263,21 @@ fun ActivityLogDialog(
                 height = 52.dp
             )
         }
+    }
+}
+
+/** A time of day: shows as a chip, and opens into wheels right below it. */
+@Composable
+fun TimeField(label: String, hour: Int, minute: Int, accent: Color, onChange: (Int, Int) -> Unit) {
+    val is24h = DateFormat.is24HourFormat(LocalContext.current)
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = TextMuted, modifier = Modifier.weight(1f))
+        GlassChip(formatTime(hour, minute, is24h), selected = open, onClick = { open = !open }, color = accent, leading = "🕒")
+    }
+    if (open) {
+        Spacer(Modifier.height(10.dp))
+        TimeStepper(hour, minute, accent, onHourChange = { onChange(it, minute) }, onMinuteChange = { onChange(hour, it) }, is24h = is24h)
     }
 }
 

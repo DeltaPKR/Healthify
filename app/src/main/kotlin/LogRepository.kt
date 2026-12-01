@@ -173,6 +173,23 @@ class LogRepository(
     suspend fun usualMeals(type: MealType, limit: Int = 3): List<MealEntryEntity> =
         mealDao.usualFor(type.key, DayClock.iso(DayClock.today().minusDays(USUAL_DAYS)), limit)
 
+    fun recentMealsFlow(limit: Int = 40): Flow<List<MealEntryEntity>> = mealDao.recentDistinctFlow(limit)
+    suspend fun lastMealOf(foodId: Long): MealEntryEntity? = mealDao.lastOfFood(foodId)
+
+    /** What [type] held the last time it was used in the two weeks before [date]; empty when it wasn't. */
+    suspend fun lastSlot(type: MealType, date: String): List<MealEntryEntity> {
+        val from = DayClock.iso(LocalDate.parse(date).minusDays(SLOT_DAYS))
+        val day = mealDao.lastDateWith(type.key, date, from) ?: return emptyList()
+        return mealDao.forSlot(day, type.key)
+    }
+
+    /** Logs all of [meals] again into [type] on [date], in the same order. */
+    suspend fun copyMeals(meals: List<MealEntryEntity>, type: MealType, date: String): List<MealEntryEntity> =
+        meals.map { repeatMeal(it, type, date) }
+
+    /** Undo of [deleteMeal]: the same meal, at its own time. */
+    suspend fun restoreMeal(meal: MealEntryEntity): MealEntryEntity = saveMeal(meal.copy(id = 0))
+
     /** Logs [meal] again, with the same food, amount and quality, into [type] on [date]. */
     suspend fun repeatMeal(meal: MealEntryEntity, type: MealType, date: String = DayClock.todayIso()): MealEntryEntity =
         saveMeal(meal.copy(id = 0, syncId = UUID.randomUUID().toString(), date = date, mealType = type.key, loggedAt = mealTime(type, date)))
@@ -256,5 +273,6 @@ class LogRepository(
 
     private companion object {
         const val USUAL_DAYS = 60L
+        const val SLOT_DAYS  = 14L
     }
 }

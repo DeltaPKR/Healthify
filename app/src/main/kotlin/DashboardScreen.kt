@@ -530,7 +530,7 @@ fun DashboardScreen(
         MealLogDialog(
             existing    = null,
             initialType = MealType.forHour(DayClock.localTime().hour),
-            onSave      = { type, name, quality, _ ->
+            onSave      = { type, name, quality, _, _ ->
                 viewModel.saveMeal(type, name, quality)
                 showMealDialog = false
             },

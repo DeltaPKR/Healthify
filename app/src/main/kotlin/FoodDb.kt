@@ -66,6 +66,9 @@ interface FoodDao {
     @Update
     suspend fun update(item: FoodItemEntity)
 
+    @Delete
+    suspend fun delete(item: FoodItemEntity)
+
     @Query("UPDATE food_items SET useCount = useCount + 1, lastUsedAt = :now WHERE id = :id")
     suspend fun markUsed(id: Long, now: Long)
 
