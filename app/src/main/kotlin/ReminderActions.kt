@@ -13,13 +13,14 @@ import com.healthify.app.data.db.ReminderEntity
 import com.healthify.app.data.db.ReminderKind
 import com.healthify.app.nav.DeepLinks
 import com.healthify.app.nav.Dest
+import com.healthify.app.time.DayClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The buttons on a reminder: Snooze asks again a little later. Explicit
- * PendingIntents from our own notifications; opens no screen.
+ * The buttons on a reminder: Snooze asks again a little later, Done ticks a
+ * habit. Explicit PendingIntents from our own notifications; opens no screen.
  */
 class ReminderActionReceiver : BroadcastReceiver() {
 
@@ -40,6 +41,15 @@ class ReminderActionReceiver : BroadcastReceiver() {
                             Toast.makeText(context, "${reminder.emoji} Again in ${ReminderTimes.stepLabel(minutes)}", Toast.LENGTH_SHORT).show()
                         }
                     }
+                    ACTION_HABIT -> {
+                        NotificationScheduler.dismiss(context, reminder)
+                        val habit = ReminderKind.habitSyncId(reminder.kind)?.let { app.habitRepository.bySyncId(it) } ?: return@launch
+                        val count = app.habitRepository.addOne(habit, DayClock.todayIso())
+                        withContext(Dispatchers.Main) {
+                            val text = if (count >= habit.target) "${habit.emoji} Done ✓" else "${habit.emoji} $count of ${habit.target}"
+                            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             } finally {
                 pending.finish()
@@ -49,8 +59,10 @@ class ReminderActionReceiver : BroadcastReceiver() {
 
     companion object {
         private const val ACTION_SNOOZE = "com.healthify.app.action.SNOOZE"
+        private const val ACTION_HABIT = "com.healthify.app.action.HABIT_DONE"
         private const val EXTRA_REMINDER_ID = "reminder_id"
         private const val REQ_SNOOZE_BASE = 70_000
+        private const val REQ_HABIT_BASE = 80_000
 
         /** The check-in can wait an hour; everything else comes back in fifteen minutes. */
         fun snoozeMinutes(reminder: ReminderEntity): Int = if (reminder.kind == ReminderKind.CHECKIN) 60 else 15
@@ -58,6 +70,12 @@ class ReminderActionReceiver : BroadcastReceiver() {
         fun snoozeIntent(context: Context, reminderId: Int): PendingIntent = PendingIntent.getBroadcast(
             context, REQ_SNOOZE_BASE + reminderId,
             Intent(context, ReminderActionReceiver::class.java).setAction(ACTION_SNOOZE).putExtra(EXTRA_REMINDER_ID, reminderId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        fun habitIntent(context: Context, reminderId: Int): PendingIntent = PendingIntent.getBroadcast(
+            context, REQ_HABIT_BASE + reminderId,
+            Intent(context, ReminderActionReceiver::class.java).setAction(ACTION_HABIT).putExtra(EXTRA_REMINDER_ID, reminderId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }

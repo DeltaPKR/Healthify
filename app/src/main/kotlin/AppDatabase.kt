@@ -86,6 +86,11 @@ data class ReminderEntity(
 
 object ReminderKind {
     const val CHECKIN = "checkin"
+    private const val HABIT = "habit:"
+
+    /** A habit's reminder: the kind carries the habit's syncId. */
+    fun habit(syncId: String) = HABIT + syncId
+    fun habitSyncId(kind: String): String? = kind.takeIf { it.startsWith(HABIT) }?.removePrefix(HABIT)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

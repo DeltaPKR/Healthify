@@ -53,6 +53,7 @@ import com.healthify.app.data.db.UserEntity
 import com.healthify.app.data.repository.AppRepository
 import com.healthify.app.data.repository.LogRepository
 import com.healthify.app.firebase.FirebaseSync
+import com.healthify.app.habits.HabitRepository
 import com.healthify.app.health.HealthConnectManager
 import com.healthify.app.health.HealthData
 import com.healthify.app.journal.DayTags
@@ -69,6 +70,7 @@ import com.healthify.app.streak.StreakRepository
 import com.healthify.app.streak.StreakStatus
 import com.healthify.app.time.DayClock
 import com.healthify.app.time.WellnessDay
+import com.healthify.app.ui.habits.HabitChips
 import com.healthify.app.ui.journal.NoteField
 import com.healthify.app.ui.journal.TagPicker
 import com.healthify.app.ui.snack.Snacks
@@ -124,6 +126,7 @@ fun CheckInScreen(
     logRepo: LogRepository,
     healthConnect: HealthConnectManager,
     streakRepo: StreakRepository,
+    habitRepo: HabitRepository,
     day: String? = null,
     onComplete: () -> Unit,
     onBack: () -> Unit
@@ -144,7 +147,7 @@ fun CheckInScreen(
         )
     }
     val target = targetIso?.let { LocalDate.parse(it) } ?: return
-    CheckIn(repo, logRepo, healthConnect, streakRepo, target, onComplete, onBack)
+    CheckIn(repo, logRepo, healthConnect, streakRepo, habitRepo, target, onComplete, onBack)
 }
 
 @Composable
@@ -153,6 +156,7 @@ private fun CheckIn(
     logRepo: LogRepository,
     healthConnect: HealthConnectManager,
     streakRepo: StreakRepository,
+    habitRepo: HabitRepository,
     target: LocalDate,
     onComplete: () -> Unit,
     onBack: () -> Unit
@@ -479,7 +483,9 @@ private fun CheckIn(
                         steps = if (askSteps) form.steps else health?.stepsToday ?: 0,
                         stepsEditable = askSteps,
                         words = words,
-                        onEdit = { form.fromSummary = true; form.question = it }
+                        onEdit = { form.fromSummary = true; form.question = it },
+                        // Ticked right here: habits save by themselves, apart from the answers.
+                        habits = { HabitChips(habitRepo, targetIso, Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp)) }
                     )
                 }
             }
@@ -1158,7 +1164,8 @@ private fun QSummary(
     sleep: Float, sleepEditable: Boolean,
     steps: Int, stepsEditable: Boolean,
     words: DayWords,
-    onEdit: (Question) -> Unit
+    onEdit: (Question) -> Unit,
+    habits: @Composable () -> Unit
 ) {
     val m = MOODS.getOrNull(form.mood)
     val f = FOODS.firstOrNull { it.key == form.food }
@@ -1238,6 +1245,7 @@ private fun QSummary(
             }
         }
         Spacer(Modifier.height(12.dp))
+        habits()
         if (fromHealthConnect.isNotEmpty()) {
             Text(
                 "🔗 ${fromHealthConnect.joinToString(" and ").replaceFirstChar { it.uppercase() }} " +

@@ -54,9 +54,10 @@ fun ActionRow(
     onClickLabel: String? = null,
 ) {
     Row(
-        modifier
+        Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick),
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .then(modifier),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {

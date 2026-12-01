@@ -399,6 +399,8 @@ fun DashboardScreen(
     remindersOff: Boolean = false,
     onTurnOnReminders: () -> Unit = {},
     onDismissReminders: () -> Unit = {},
+    /** The habits due on a day, hosted by the page (it needs the repository). */
+    habitsCard: @Composable (date: String, modifier: Modifier) -> Unit = { _, _ -> },
     /** The water sheet for a day, hosted by the page (it needs the repositories). */
     waterSheet: @Composable (date: String, onDismiss: () -> Unit) -> Unit = { _, _ -> },
     onSearchFood: (MealType) -> Unit = {},
@@ -504,6 +506,8 @@ fun DashboardScreen(
             onClick   = onNavigateCheckIn,
             modifier  = Modifier.staggeredEnter(4)
         )
+
+        if (s.date.isNotEmpty()) habitsCard(s.date, Modifier.padding(horizontal = 20.dp).staggeredEnter(5))
 
         if (remindersOff) {
             RemindersOffCard(onTurnOnReminders, onDismissReminders, Modifier.staggeredEnter(5))

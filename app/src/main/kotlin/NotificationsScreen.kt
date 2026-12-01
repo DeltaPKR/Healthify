@@ -283,12 +283,17 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                     if (!group.isSet || open == key) group.reminders.forEach { reminder ->
                         ReminderCard(
                             reminder    = reminder,
-                            isProtected = reminder.kind == ReminderKind.CHECKIN,
+                            badge       = when {
+                                reminder.kind == ReminderKind.CHECKIN -> "CHECK-IN"
+                                reminder.kind.isNotEmpty()            -> "HABIT"
+                                else                                  -> null
+                            },
                             is24h       = is24h,
                             onToggle    = { setEnabled(reminder, it) },
                             onEdit      = {
-                                // The check-in row opens too, with its name,
-                                // category and delete locked (lockedIdentity).
+                                // Rows the app manages (the check-in, habits)
+                                // open too, with their name, category and
+                                // delete locked (lockedIdentity).
                                 editing = reminder
                                 showEditor = true
                             },
@@ -348,7 +353,7 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
     if (showEditor) {
         ReminderEditorDialog(
             initial = editing,
-            lockedIdentity = editing?.kind == ReminderKind.CHECKIN,
+            lockedIdentity = editing?.kind?.isNotEmpty() == true,
             is24h = is24h,
             onDismiss = { showEditor = false },
             onSave = { results ->
@@ -372,7 +377,7 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                     }
                 }
             },
-            onDelete = if (editing != null && editing?.kind != ReminderKind.CHECKIN) {
+            onDelete = if (editing != null && editing?.kind.isNullOrEmpty()) {
                 {
                     val target = editing!!
                     showEditor = false
@@ -390,7 +395,8 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
 @Composable
 private fun ReminderCard(
     reminder: ReminderEntity,
-    isProtected: Boolean,
+    /** Set for a reminder the app manages: shown instead of the trash button. */
+    badge: String?,
     is24h: Boolean,
     onToggle: (Boolean) -> Unit,
     onEdit:   () -> Unit,
@@ -399,10 +405,10 @@ private fun ReminderCard(
 ) {
     val catColor = categoryColor(reminder.category)
 
-    // The check-in row (isProtected): tap edits its time and days, the
-    // trash button is replaced by a "CHECK-IN" chip, and the Switch stays
-    // so the user can still mute it. See ReminderReceiver for why the row
-    // has to keep its identity.
+    // A row with a badge (the check-in, a habit): tap edits its time and
+    // days, the badge stands where the trash button would be, and the Switch
+    // stays so the user can still mute it. See ReminderReceiver for why
+    // these rows have to keep their identity.
     val daysLabel = daysSummary(reminder.repeatDays.split(",").mapNotNull { it.trim().toIntOrNull() })
 
     GlassCard(
@@ -444,7 +450,7 @@ private fun ReminderCard(
                 }
             }
 
-            if (isProtected) {
+            if (badge != null) {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(100.dp))
@@ -453,7 +459,7 @@ private fun ReminderCard(
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        "CHECK-IN",
+                        badge,
                         style = MaterialTheme.typography.labelSmall,
                         color = Green
                     )
@@ -636,6 +642,7 @@ private fun categoryColor(id: String): Color = when (id) {
     "meds"     -> Coral
     "movement" -> Green
     "wellness" -> Lavender
+    "habit"    -> Teal
     else       -> Gold
 }
 
@@ -735,7 +742,9 @@ private fun ReminderEditorDialog(
         if (lockedIdentity) {
             Spacer(Modifier.height(12.dp))
             Text(
-                "Your daily check-in reminder. It stays quiet on days you've already checked in.",
+                if (initial?.kind == ReminderKind.CHECKIN)
+                    "Your daily check-in reminder. It stays quiet on days you've already checked in."
+                else "This habit's reminder. It stays quiet once you've ticked it; the habit's own days apply too.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextMuted
             )

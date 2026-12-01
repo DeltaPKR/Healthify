@@ -312,6 +312,15 @@ class ReminderReceiver : BroadcastReceiver() {
                 val isCheckInReminder = reminder.kind == ReminderKind.CHECKIN
                 // Water reminders know today's progress: they show it, offer
                 // "+1 glass", and stay quiet once the goal is met.
+                // A habit's reminder only makes sense while the habit does:
+                // on its days, until it's done. Gone or archived, so is this.
+                val habitId = ReminderKind.habitSyncId(reminder.kind)
+                val habit = habitId?.let { app.habitRepository.bySyncId(it) }?.takeIf { it.archivedOn == null }
+                if (habitId != null && habit == null) {
+                    NotificationScheduler.cancel(context, reminder)
+                    app.repository.deleteReminder(reminder)
+                    return@launch
+                }
                 val water = if (NotificationScheduler.isWater(reminder)) {
                     val goal = (app.repository.getUserOnce()?.waterGoalGlasses ?: 8).coerceAtLeast(1)
                     WaterProgress(app.logRepository.waterTotal(), goal)
@@ -319,12 +328,14 @@ class ReminderReceiver : BroadcastReceiver() {
                 val shouldFire = when {
                     ReminderPause.paused(context) -> false
                     isCheckInReminder -> !app.repository.hasCheckIn(DayClock.today())
+                    habit != null     -> app.habitRepository.isOpen(habit, DayClock.today())
                     water != null     -> water.glasses < water.goal
                     else              -> true
                 }
 
                 if (shouldFire) {
-                    postReminderNotification(context, reminder, isCheckInReminder, water)
+                    val progress = habit?.let { HabitProgress(app.habitRepository.countOn(it, DayClock.todayIso()), it.target) }
+                    postReminderNotification(context, reminder, isCheckInReminder, water, progress)
                 }
 
                 // Always queue the next occurrence so the daily cycle keeps
@@ -337,12 +348,14 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 
     private data class WaterProgress(val glasses: Int, val goal: Int)
+    private data class HabitProgress(val count: Int, val target: Int)
 
     private fun postReminderNotification(
         context: Context,
         reminder: ReminderEntity,
         isCheckInReminder: Boolean,
-        water: WaterProgress?
+        water: WaterProgress?,
+        habit: HabitProgress?
     ) {
         // Channel + body text both pivot on the same id-anchored flag,
         // so a wellness-category reminder (e.g. the 22:00 "Wind Down"
@@ -354,8 +367,11 @@ class ReminderReceiver : BroadcastReceiver() {
         // reusing the running app so an open workout survives.
         val pi = DeepLinks.pendingIntent(context, NotificationScheduler.destinationFor(reminder))
         val id = NotificationScheduler.notifId(reminder)
-        val text = if (water != null) "${water.glasses} of ${water.goal} glasses so far"
-                   else NotificationScheduler.text(reminder)
+        val text = when {
+            water != null -> "${water.glasses} of ${water.goal} glasses so far"
+            habit != null -> if (habit.target > 1) "${habit.count} of ${habit.target} today" else "Not ticked yet today"
+            else          -> NotificationScheduler.text(reminder)
+        }
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(if (water != null) R.drawable.ic_stat_water else R.drawable.ic_stat_healthify)
             .setContentTitle(NotificationScheduler.title(reminder))
@@ -370,6 +386,10 @@ class ReminderReceiver : BroadcastReceiver() {
                     QuickLogReceiver.pendingIntent(context, id)
                 )
                 if (isCheckInReminder) addAction(0, "Check in", pi)
+                if (habit != null) addAction(
+                    0, if (habit.target > 1) "+1" else "Done",
+                    ReminderActionReceiver.habitIntent(context, reminder.id)
+                )
                 addAction(
                     0, "Snooze ${ReminderTimes.stepLabel(ReminderActionReceiver.snoozeMinutes(reminder))}",
                     ReminderActionReceiver.snoozeIntent(context, reminder.id)

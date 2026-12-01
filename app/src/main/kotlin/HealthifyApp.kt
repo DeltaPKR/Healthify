@@ -15,6 +15,7 @@ import com.healthify.app.data.repository.LogRepository
 import com.healthify.app.firebase.FirebaseSync
 import com.healthify.app.food.FoodRepository
 import com.healthify.app.food.OpenFoodFactsClient
+import com.healthify.app.habits.HabitRepository
 import com.healthify.app.health.HealthConnectManager
 import com.healthify.app.health.WorkoutHealthSync
 import com.healthify.app.notifications.NotificationChannels
@@ -81,6 +82,9 @@ class HealthifyApp : Application() {
     }
 
     val workoutRepository by lazy { WorkoutRepository(this, database, appScope, workoutHealthSync) }
+
+    /** The user's own daily checklist. */
+    val habitRepository by lazy { HabitRepository(this, database) }
 
     /** Streak and fern, derived from check-ins. */
     val streakRepository by lazy { StreakRepository(this, database, appScope) }

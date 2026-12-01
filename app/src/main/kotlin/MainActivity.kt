@@ -99,6 +99,9 @@ import com.healthify.app.ui.food.FoodAddScreen
 import com.healthify.app.ui.food.FoodAddViewModel
 import com.healthify.app.ui.food.FoodScreen
 import com.healthify.app.ui.food.dayLabel
+import com.healthify.app.ui.habits.HabitDetailScreen
+import com.healthify.app.ui.habits.HabitListScreen
+import com.healthify.app.ui.habits.HabitsCard
 import com.healthify.app.ui.insights.InsightsScreen
 import com.healthify.app.ui.logs.WaterSheet
 import com.healthify.app.ui.move.MoveScreen
@@ -169,6 +172,8 @@ object Routes {
     const val EXERCISE     = "exercise/{id}"
     const val WORKOUT      = "workout/{sessionId}"             // the player
     const val WORKOUT_DONE = "workout_done/{sessionId}?fresh={fresh}"
+    const val HABITS       = "habits"                          // all habits, in order
+    const val HABIT        = "habit/{id}"                      // one habit's history
 
     /** savedStateHandle key the library (pick mode) returns its selection under. */
     const val PICKED = "picked_exercises"
@@ -180,6 +185,7 @@ object Routes {
     fun exercises(pick: Boolean) = "exercises?pick=$pick"
     fun exercise(id: String) = "exercise/${Uri.encode(id)}"
     fun workout(sessionId: Long) = "workout/$sessionId"
+    fun habit(id: Long) = "habit/$id"
     fun workoutDone(sessionId: Long, fresh: Boolean) = "workout_done/$sessionId?fresh=$fresh"
 }
 
@@ -341,6 +347,7 @@ fun HealthifyNavGraph() {
                 logRepo       = app.logRepository,
                 healthConnect = app.healthConnectManager,
                 streakRepo    = app.streakRepository,
+                habitRepo     = app.habitRepository,
                 day           = entry.arguments?.getString("day"),
                 onComplete    = { close() },
                 onBack        = { close() }
@@ -352,6 +359,7 @@ fun HealthifyNavGraph() {
                 ProfilePage(
                     onBack            = { navController.popBackStack() },
                     onOpenReminders   = { navController.navigate(Routes.REMINDERS) },
+                    onOpenHabits      = { navController.navigate(Routes.HABITS) },
                     onResetOnboarding = {
                         navController.navigate(Routes.ONBOARDING) {
                             popUpTo(Routes.MAIN) { inclusive = true }
@@ -471,6 +479,26 @@ fun HealthifyNavGraph() {
                     unit         = UnitSystem.of(user?.unitSystem),
                     showCalories = user?.countCalories == true,
                     onDone       = { navController.popBackStack() }
+                )
+            }
+        }
+
+        composable(Routes.HABITS) {
+            PushedPage {
+                HabitListScreen(
+                    repo   = app.habitRepository,
+                    onBack = { navController.popBackStack() },
+                    onOpen = { id -> navController.navigate(Routes.habit(id)) }
+                )
+            }
+        }
+
+        composable(Routes.HABIT, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            PushedPage {
+                HabitDetailScreen(
+                    repo    = app.habitRepository,
+                    habitId = entry.arguments?.getLong("id") ?: 0L,
+                    onBack  = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() }
                 )
             }
         }
@@ -615,6 +643,8 @@ private fun MainTabs(navController: NavHostController) {
                             onCheckInYesterday = { navController.navigate(Routes.checkIn(DayClock.iso(DayClock.today().minusDays(1)))) },
                             onNavigateProfile = { navController.navigate(Routes.PROFILE) },
                             onSearchFood      = { type -> navController.navigate(Routes.foodAdd(type, DayClock.todayIso())) },
+                            onOpenHabit       = { id -> navController.navigate(Routes.habit(id)) },
+                            onOpenHabits      = { navController.navigate(Routes.HABITS) },
                             onOpenMove        = { goTo(TAB_MOVE) },
                             onOpenWorkout     = { id -> navController.navigate(Routes.workout(id)) }
                         )
@@ -673,6 +703,8 @@ private fun DashboardPage(
     onCheckInYesterday: () -> Unit,
     onNavigateProfile: () -> Unit,
     onSearchFood: (MealType) -> Unit,
+    onOpenHabit: (Long) -> Unit,
+    onOpenHabits: () -> Unit,
     onOpenMove: () -> Unit,
     onOpenWorkout: (Long) -> Unit
 ) {
@@ -763,6 +795,7 @@ private fun DashboardPage(
             remindersSnoozedUntil = System.currentTimeMillis() + REMINDERS_CARD_SNOOZE_MS
             prefs.edit().putLong(KEY_REMINDERS_CARD_SNOOZED_UNTIL, remindersSnoozedUntil).apply()
         },
+        habitsCard              = { date, modifier -> HabitsCard(app.habitRepository, date, onOpenHabit, onOpenHabits, modifier) },
         waterSheet              = { date, onDismiss -> WaterSheet(date, app.logRepository, app.repository, onDismiss) },
         onSearchFood            = onSearchFood,
         onOpenMove              = onOpenMove,
@@ -852,6 +885,7 @@ private fun HealthConnectRationaleDialog(
 private fun ProfilePage(
     onBack: () -> Unit,
     onOpenReminders: () -> Unit,
+    onOpenHabits: () -> Unit,
     onResetOnboarding: () -> Unit
 ) {
     val repo = HealthifyApp.instance.repository
@@ -862,6 +896,7 @@ private fun ProfilePage(
         viewModel         = vm,
         onBack            = onBack,
         onOpenReminders   = onOpenReminders,
+        onOpenHabits      = onOpenHabits,
         onResetOnboarding = onResetOnboarding
     )
 }

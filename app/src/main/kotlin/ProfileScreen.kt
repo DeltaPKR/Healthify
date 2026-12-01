@@ -152,6 +152,7 @@ fun ProfileScreen(
     viewModel: ProfileViewModel,
     onBack: () -> Unit,
     onOpenReminders: () -> Unit,
+    onOpenHabits: () -> Unit,
     onResetOnboarding: () -> Unit
 ) {
     val s = viewModel.uiState
@@ -319,19 +320,14 @@ fun ProfileScreen(
                 }
             }
 
-            // ── Reminders ────────────────────────────────────────────────
-            SectionLabel("Reminders")
-            GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), onClick = onOpenReminders) {
-                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("🔔 Reminders", style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f), color = TextPrimary)
-                    Text(
-                        if (activeReminders == 0) "Off" else "$activeReminders active",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Green
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Default.ChevronRight, null, tint = TextMuted)
+            // ── Reminders and habits ─────────────────────────────────────
+            SectionLabel("Reminders and habits")
+            GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Column {
+                    ActionRow("🔔 Reminders", value = if (activeReminders == 0) "Off" else "$activeReminders active",
+                        onClick = onOpenReminders, modifier = Modifier.padding(18.dp))
+                    HorizontalDivider(color = Divider)
+                    ActionRow("✅ Habits", onClick = onOpenHabits, modifier = Modifier.padding(18.dp))
                 }
             }
 
