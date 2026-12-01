@@ -38,6 +38,7 @@ import androidx.compose.ui.window.DialogProperties
 import android.content.Intent
 import android.provider.Settings
 import android.text.format.DateFormat
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -750,15 +751,18 @@ private fun IconGrid(category: String, selected: String, accent: Color, onSelect
 }
 
 // ── Time picker (Android-alarm-style scroll wheels) ──────────────────────────
+/** Hour and minute wheels, with AM/PM when the phone uses a 12-hour clock. */
 @Composable
 internal fun TimeStepper(
     hour: Int,
     minute: Int,
     accent: Color,
     onHourChange: (Int) -> Unit,
-    onMinuteChange: (Int) -> Unit
+    onMinuteChange: (Int) -> Unit,
+    is24h: Boolean = DateFormat.is24HourFormat(LocalContext.current)
 ) {
     val shape = RoundedCornerShape(20.dp)
+    val pm = hour >= 12
     Row(
         Modifier
             .fillMaxWidth()
@@ -769,13 +773,21 @@ internal fun TimeStepper(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        WheelPicker(
+        if (is24h) WheelPicker(
             label = "HOUR",
             range = 0..23,
             value = hour,
             accent = accent,
             onValueChange = onHourChange,
             modifier = Modifier.weight(1f)
+        ) else WheelPicker(
+            label = "HOUR",
+            range = 1..12,
+            value = Hours12.hour(hour),
+            accent = accent,
+            onValueChange = { onHourChange(Hours12.to24(it, pm)) },
+            modifier = Modifier.weight(1f),
+            padded = false
         )
         Text(
             ":",
@@ -792,7 +804,20 @@ internal fun TimeStepper(
             onValueChange = onMinuteChange,
             modifier = Modifier.weight(1f)
         )
+        if (!is24h) {
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassChip("AM", selected = !pm, onClick = { if (pm) onHourChange(hour - 12) }, color = accent)
+                GlassChip("PM", selected = pm, onClick = { if (!pm) onHourChange(hour + 12) }, color = accent)
+            }
+        }
     }
+}
+
+/** 12-hour clock: 0 and 12 show as 12. */
+internal object Hours12 {
+    fun hour(hour24: Int): Int = if (hour24 % 12 == 0) 12 else hour24 % 12
+    fun to24(hour12: Int, pm: Boolean): Int = hour12 % 12 + if (pm) 12 else 0
 }
 
 /**
@@ -809,9 +834,16 @@ internal fun WheelPicker(
     value: Int,
     accent: Color,
     onValueChange: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Two digits ("07") or plain ("7"). */
+    padded: Boolean = true
 ) {
     val haptics          = rememberHaptics()
+    // The effect below outlives recompositions: without these it compared
+    // against the value and callback of the first one, so scrolling away and
+    // back to the starting value kept the value in between.
+    val currentValue by rememberUpdatedState(value)
+    val report       by rememberUpdatedState(onValueChange)
     val count            = range.last - range.first + 1
     val visibleCount     = 5
     val visibleHalfCount = visibleCount / 2          // 2 rows above/below center
@@ -844,7 +876,7 @@ internal fun WheelPicker(
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
             if (!scrolling) {
                 val itemValue = (centeredAbsIndex % count) + range.first
-                if (itemValue != value) onValueChange(itemValue)
+                if (itemValue != currentValue) report(itemValue)
             }
         }
     }
@@ -900,7 +932,7 @@ internal fun WheelPicker(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "%02d".format(labelValue),
+                            if (padded) "%02d".format(labelValue) else "$labelValue",
                             style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = TABULAR),
                             fontSize = if (isCenter) 28.sp else 22.sp,
                             fontWeight = if (isCenter) FontWeight.ExtraBold else FontWeight.Medium,

@@ -23,6 +23,8 @@ class AppRepository(
     suspend fun updateBodyMetrics(heightCm: Float, weightKg: Float, unitSystem: String) =
         userDao.updateBodyMetrics(heightCm, weightKg, unitSystem)
     suspend fun setAppearance(json: String) = userDao.setAppearance(json)
+    suspend fun setWaterPrefs(goal: Int, glassMl: Int) = userDao.setWaterPrefs(goal, glassMl)
+    suspend fun setGoals(goals: String) = userDao.setGoals(goals)
 
     // ── Check-ins ───────────────────────────────────────────────────────────
     // One row per wellness day (DayClock: 04:00 → 04:00). A day can be

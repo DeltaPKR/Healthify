@@ -19,3 +19,6 @@ keystore.properties
 # Node modules (used by docs/store-assets/render.js)
 node_modules/
 package-lock.json
+
+# Android Studio signed bundles
+/app/release

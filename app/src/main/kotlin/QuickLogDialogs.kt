@@ -27,6 +27,7 @@ import com.healthify.app.logs.ActivityType
 import com.healthify.app.logs.MealQuality
 import com.healthify.app.logs.MealType
 import com.healthify.app.ui.theme.*
+import com.healthify.app.units.Decimals
 import com.healthify.app.units.Units
 
 // Dialogs shared by Home's quick-log row, the Food tab and the Move tab.
@@ -91,7 +92,7 @@ fun MealLogDialog(
             FieldLabel("Amount")
             OutlinedTextField(
                 value = grams,
-                onValueChange = { grams = it.filter { c -> c.isDigit() || c == '.' }.take(6) },
+                onValueChange = { grams = Decimals.clean(it, 6) },
                 singleLine = true,
                 suffix = { Text("g", color = TextMuted) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),

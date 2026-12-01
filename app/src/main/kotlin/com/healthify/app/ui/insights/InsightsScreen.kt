@@ -41,10 +41,11 @@ import com.healthify.app.data.db.CheckInEntity
 import com.healthify.app.data.db.UserEntity
 import com.healthify.app.data.repository.AppRepository
 import com.healthify.app.insights.InsightsMath
+import com.healthify.app.insights.WindowStats
 import com.healthify.app.streak.StreakMath
 import com.healthify.app.time.DayClock
+import com.healthify.app.time.Weeks
 import com.healthify.app.ui.theme.*
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -89,25 +90,22 @@ fun InsightsScreen(repo: AppRepository, onBack: () -> Unit) {
         }
         val recent   = remember(all) { all.take(7) }
 
-        // Current Mon..Sun window for the weekly mood strip.
+        // This calendar week, for the mood strip.
         val weekCheckIns = remember(all, today) {
-            val monday = today.with(DayOfWeek.MONDAY)
-            InsightsMath.window(all, monday, monday.plusDays(6))
+            val start = Weeks.startOf(today)
+            InsightsMath.window(all, start, start.plusDays(6))
         }
 
         val week     = InsightsMath.stats(checkIns)
         val avgScore = week.avgScore ?: 0f
         val prevAvg  = InsightsMath.stats(previous).avgScore
-        val avgSteps = week.avgSteps ?: 0
-        val avgWater = week.avgWater ?: 0.0
-        val avgSleep = week.avgSleep ?: 0.0
         val bestDay  = (checkIns.ifEmpty { recent }).maxByOrNull { it.wellnessScore }
 
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberTabScrollState())
                 .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -115,10 +113,10 @@ fun InsightsScreen(repo: AppRepository, onBack: () -> Unit) {
 
             // Four across normally; 2 × 2 at large font scales.
             val stats = listOf(
-                listOf("⭐", "Score", avgScore.roundToInt().toString()) to Green,
-                listOf("🚶", "Steps", compact(avgSteps)) to StepsTint,
-                listOf("💧", "Water", "%.1f".format(avgWater)) to Sky,
-                listOf("🌙", "Sleep", "%.1fh".format(avgSleep)) to Lavender
+                listOf("⭐", "Score", week.avgScore?.roundToInt()?.toString() ?: "—") to Green,
+                listOf("🚶", "Steps", week.avgSteps?.let(::compact) ?: "—") to StepsTint,
+                listOf("💧", "Water", week.avgWater?.let { "%.1f".format(it) } ?: "—") to Sky,
+                listOf("🌙", "Sleep", week.avgSleep?.let { "%.1fh".format(it) } ?: "—") to Lavender
             )
             val perRow = if (LocalDensity.current.fontScale > 1.3f) 2 else 4
             Column(Modifier.staggeredEnter(1), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -131,7 +129,7 @@ fun InsightsScreen(repo: AppRepository, onBack: () -> Unit) {
 
             user?.let { u -> StreakCard(u, all.size, Modifier.staggeredEnter(2)) }
 
-            user?.let { u -> GoalCard(u, avgSteps, avgWater, avgSleep, Modifier.staggeredEnter(3)) }
+            user?.let { u -> GoalCard(u, week, Modifier.staggeredEnter(3)) }
 
             GlassCard(Modifier.fillMaxWidth().staggeredEnter(4)) {
                 Column(Modifier.padding(18.dp)) {
@@ -388,16 +386,17 @@ private fun StreakCard(u: UserEntity, totalCheckIns: Int, modifier: Modifier = M
 }
 
 @Composable
-private fun GoalCard(u: UserEntity, avgSteps: Int, avgWater: Double, avgSleep: Double, modifier: Modifier = Modifier) {
+private fun GoalCard(u: UserEntity, week: WindowStats, modifier: Modifier = Modifier) {
     GlassCard(modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("GOAL PROGRESS · 7-DAY AVG", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-            GoalRow(0, "💧", "Water", avgWater, u.waterGoalGlasses.toDouble(),
-                "%.1f / %d gl".format(avgWater, u.waterGoalGlasses), Sky)
-            GoalRow(1, "🚶", "Steps", avgSteps.toDouble(), u.stepGoal.toDouble(),
-                "%,d / %,d".format(avgSteps, u.stepGoal), StepsTint)
-            GoalRow(2, "🌙", "Sleep", avgSleep, u.sleepGoalHours.toDouble(),
-                "%.1f / %.1fh".format(avgSleep, u.sleepGoalHours), Lavender)
+            // No data isn't zero: a goal with nothing behind it shows a dash.
+            GoalRow(0, "💧", "Water", week.avgWater ?: 0.0, u.waterGoalGlasses.toDouble(),
+                "${week.avgWater?.let { "%.1f".format(it) } ?: "—"} / ${u.waterGoalGlasses} gl", Sky)
+            GoalRow(1, "🚶", "Steps", week.avgSteps?.toDouble() ?: 0.0, u.stepGoal.toDouble(),
+                "${week.avgSteps?.let { "%,d".format(it) } ?: "—"} / ${"%,d".format(u.stepGoal)}", StepsTint)
+            GoalRow(2, "🌙", "Sleep", week.avgSleep ?: 0.0, u.sleepGoalHours.toDouble(),
+                "${week.avgSleep?.let { "%.1f".format(it) } ?: "—"} / ${"%.1f".format(u.sleepGoalHours)}h", Lavender)
         }
     }
 }
@@ -488,7 +487,7 @@ private fun RecentRow(ci: CheckInEntity, modifier: Modifier = Modifier) {
                 Text(friendlyDate(ci.date), style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("💧 ${ci.waterGlasses}", style = MaterialTheme.typography.bodySmall, color = TextMuted)
-                    Text("🌙 %.1fh".format(ci.sleepHours), style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                    if (ci.sleepHours > 0f) Text("🌙 %.1fh".format(ci.sleepHours), style = MaterialTheme.typography.bodySmall, color = TextMuted)
                     if (ci.steps > 0) Text("🚶 ${compact(ci.steps)}", style = MaterialTheme.typography.bodySmall, color = TextMuted)
                 }
             }
@@ -554,20 +553,20 @@ private fun moodEmoji(score: Int): String =
     if (score in MOOD_EMOJIS.indices) MOOD_EMOJIS[score] else "—"
 
 /**
- * Mon..Sun strip. Each logged day is a bubble tinted with that mood's
+ * This week's strip. Each logged day is a bubble tinted with that mood's
  * colour; empty days are quiet outlines. Today is highlighted so the user
  * can orient themselves on the strip.
  */
 @Composable
 private fun WeekMoodStrip(weekCheckIns: List<CheckInEntity>) {
     val today  = DayClock.today()
-    val monday = today.with(DayOfWeek.MONDAY)
+    val start  = Weeks.startOf(today)
     val isoFmt = DateTimeFormatter.ISO_LOCAL_DATE
     val byDate = weekCheckIns.associateBy { it.date }
 
     Row(Modifier.fillMaxWidth()) {
         for (i in 0..6) {
-            val date     = monday.plusDays(i.toLong())
+            val date     = start.plusDays(i.toLong())
             val ci       = byDate[date.format(isoFmt)]
             val isToday  = date == today
             val isFuture = date.isAfter(today)

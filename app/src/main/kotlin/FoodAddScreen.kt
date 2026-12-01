@@ -43,6 +43,7 @@ import com.healthify.app.logs.MealType
 import com.healthify.app.nutrition.Portion
 import com.healthify.app.ui.logs.MealLogDialog
 import com.healthify.app.ui.theme.*
+import com.healthify.app.units.Decimals
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -432,7 +433,7 @@ private fun CustomFoodDialog(
             Spacer(Modifier.height(12.dp))
             FieldLabel("Calories per 100 g (optional)")
             OutlinedTextField(
-                value = kcal, onValueChange = { kcal = it.filter { c -> c.isDigit() || c == '.' }.take(5) },
+                value = kcal, onValueChange = { kcal = Decimals.clean(it, 5) },
                 singleLine = true, suffix = { Text("kcal", color = TextMuted) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                 modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),

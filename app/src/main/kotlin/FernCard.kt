@@ -40,7 +40,7 @@ import com.healthify.app.streak.StreakMath
 import com.healthify.app.streak.StreakSnapshot
 import com.healthify.app.streak.StreakStatus
 import com.healthify.app.ui.theme.*
-import java.time.DayOfWeek
+import com.healthify.app.time.Weeks
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -160,15 +160,14 @@ private fun Pill(text: String, color: Color) {
 }
 
 /**
- * Mon–Sun "don't break the chain" row. Checked-in days are filled and joined;
+ * This week's "don't break the chain" row. Checked-in days are filled and joined;
  * a day a streak freeze covered gets a frost ring; yesterday pulses while it
  * can still be checked in, today while it's still to do.
  */
 @Composable
 private fun FernWeek(snap: StreakSnapshot, accent: Color) {
     val today  = snap.today
-    val monday = today.with(DayOfWeek.MONDAY)
-    val days   = (0..6).map { monday.plusDays(it.toLong()) }
+    val days   = Weeks.days(today)
     val dates  = snap.checkIns.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }.toSet()
     val bridged = snap.streak.bridged.toSet()
     val done   = days.map { it in dates }

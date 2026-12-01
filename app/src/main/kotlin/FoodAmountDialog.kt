@@ -20,6 +20,7 @@ import com.healthify.app.logs.MealType
 import com.healthify.app.nutrition.Portion
 import com.healthify.app.ui.logs.ChoiceTile
 import com.healthify.app.ui.theme.*
+import com.healthify.app.units.Decimals
 import com.healthify.app.units.Units
 import kotlin.math.roundToInt
 
@@ -78,7 +79,7 @@ fun FoodAmountDialog(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(
                 value = amount,
-                onValueChange = { amount = it.filter { c -> c.isDigit() || c == '.' }.take(6) },
+                onValueChange = { amount = Decimals.clean(it, 6) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                 modifier = Modifier.width(110.dp),

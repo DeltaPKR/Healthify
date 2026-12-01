@@ -217,6 +217,50 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun migrate6To7() {
+        helper.createDatabase(testDb, 6).use { db ->
+            db.execSQL(
+                """INSERT INTO users (id, name, age, gender, heightCm, weightKg, conditions, goals,
+                   stepGoal, waterGoalGlasses, sleepGoalHours, onboardingComplete, currentStreak,
+                   longestStreak, lastStreakDate, streakSeedDate, streakSeedCount, appearance)
+                   VALUES (0, 'Sam', 34, '', 177.8, 69.85, '', 'water,sleep', 8000, 9, 8, 1,
+                   12, 20, '2026-11-30', '2026-11-01', 8, '{"species":"maidenhair","seed":42}')"""
+            )
+            db.execSQL(
+                """INSERT INTO check_ins (date, moodScore, waterGlasses, foodQuality, sleepHours,
+                   dayRating, steps, wellnessScore, timestamp) VALUES
+                   ('2026-11-30', 3, 8, 'well', 8.0, 4, 9100, 84, 1759236000000)"""
+            )
+            db.execSQL(
+                """INSERT INTO reminders (label, emoji, hourOfDay, minute, repeatDays, enabled,
+                   category, workerId, kind) VALUES ('Daily Check-in', '❤️', 20, 0, '1,2,3,4,5,6,7', 1, 'wellness', '', 'checkin')"""
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(testDb, 7, true)
+
+        db.query("SELECT name, waterGoalGlasses, glassMl, appearance, streakSeedCount, currentStreak FROM users").use {
+            it.moveToFirst()
+            assertEquals("Sam", it.getString(0))
+            assertEquals(9, it.getInt(1))
+            assertEquals(250, it.getInt(2))
+            assertEquals("""{"species":"maidenhair","seed":42}""", it.getString(3))
+            assertEquals(8, it.getInt(4))
+            assertEquals(12, it.getInt(5))
+        }
+        db.query("SELECT wellnessScore, steps FROM check_ins WHERE date = '2026-11-30'").use {
+            it.moveToFirst()
+            assertEquals(84, it.getInt(0))
+            assertEquals(9100, it.getInt(1))
+        }
+        db.query("SELECT kind FROM reminders").use { it.moveToFirst(); assertEquals("checkin", it.getString(0)) }
+        listOf("day_entries", "habits", "habit_logs").forEach { table ->
+            db.query("SELECT COUNT(*) FROM $table").use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
+        }
+        db.close()
+    }
+
     /** Opens a v1 file through the real builder (no destructive fallback) and DAOs. */
     @Test
     fun migrateAllThroughRoom() {
@@ -249,6 +293,18 @@ class MigrationTest {
                 val checkIn = room.reminderDao().findByKind(ReminderKind.CHECKIN)
                 assertEquals(7, checkIn!!.id)
                 assertEquals("Daily Check-in", checkIn.label)
+                // v7: the new tables work on a migrated file, and a habit
+                // takes its logs with it when deleted.
+                assertEquals(250, user.glassMl)
+                room.dayEntryDao().upsert(DayEntryEntity(date = "2026-10-01", note = "Long walk", tags = "outdoors"))
+                assertEquals("Long walk", room.dayEntryDao().forDate("2026-10-01")!!.note)
+                val habitId = room.habitDao().upsert(
+                    HabitEntity(name = "Read", emoji = "📖", color = "sky", createdOn = "2026-10-01")
+                )
+                room.habitDao().upsertLog(HabitLogEntity(habitId, "2026-10-01", 1))
+                assertEquals(1, room.habitDao().logsFor(habitId).size)
+                room.habitDao().delete(room.habitDao().byId(habitId)!!)
+                assertTrue(room.habitDao().logsFor(habitId).isEmpty())
             }
         } finally {
             room.close()

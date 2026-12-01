@@ -48,7 +48,10 @@ data class UserEntity(
     val streakSeedCount: Int = 0,
     // Fern look (v6): Appearance JSON — species, pot, seed. "" = defaults.
     @ColumnInfo(defaultValue = "")
-    val appearance: String = ""
+    val appearance: String = "",
+    // Size of one glass (v7). Display only: water is stored in glasses.
+    @ColumnInfo(defaultValue = "250")
+    val glassMl: Int = 250
 )
 
 @Entity(tableName = "check_ins")
@@ -109,6 +112,12 @@ interface UserDao {
     /** Partial update, so a stale whole-row [upsert] elsewhere can't race it. */
     @Query("UPDATE users SET appearance=:json WHERE id=0")
     suspend fun setAppearance(json: String)
+
+    @Query("UPDATE users SET waterGoalGlasses=:goal, glassMl=:glassMl WHERE id=0")
+    suspend fun setWaterPrefs(goal: Int, glassMl: Int)
+
+    @Query("UPDATE users SET goals=:goals WHERE id=0")
+    suspend fun setGoals(goals: String)
 }
 
 @Dao
@@ -194,6 +203,7 @@ interface ReminderDao {
         WaterLogEntity::class, MealEntryEntity::class, WorkoutSessionEntity::class,
         FoodItemEntity::class,
         RoutineEntity::class, RoutineExerciseEntity::class, WorkoutSetEntity::class, CustomExerciseEntity::class,
+        DayEntryEntity::class, HabitEntity::class, HabitLogEntity::class,
     ],
     version = AppDatabase.VERSION,
     exportSchema = true,
@@ -209,6 +219,9 @@ interface ReminderDao {
         AutoMigration(from = 4, to = 5),
         // 5 → 6 (app 1.5.0): streak seed, fern appearance, reminders.kind.
         AutoMigration(from = 5, to = 6, spec = Migration5To6Spec::class),
+        // 6 → 7 (app 1.6.0): + day_entries, habits, habit_logs; users.glassMl.
+        // Additive only.
+        AutoMigration(from = 6, to = 7),
     ]
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -222,9 +235,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun routineDao(): RoutineDao
     abstract fun workoutSetDao(): WorkoutSetDao
     abstract fun customExerciseDao(): CustomExerciseDao
+    abstract fun dayEntryDao(): DayEntryDao
+    abstract fun habitDao(): HabitDao
 
     companion object {
-        const val VERSION = 6
+        const val VERSION = 7
         const val NAME = "healthify.db"
     }
 }

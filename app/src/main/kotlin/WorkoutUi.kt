@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.healthify.app.data.db.WorkoutSetEntity
 import com.healthify.app.ui.theme.*
+import com.healthify.app.units.Decimals
 import com.healthify.app.units.UnitSystem
 import com.healthify.app.workout.Exercise
 import com.healthify.app.workout.MuscleGroup
@@ -91,7 +92,7 @@ fun NumberCell(
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value = value,
-        onValueChange = { s -> onValueChange(s.filter { it.isDigit() || (decimal && (it == '.' || it == ',')) }.take(6)) },
+        onValueChange = { s -> onValueChange(if (decimal) Decimals.clean(s, 6) else Decimals.digits(s, 6)) },
         enabled = enabled,
         singleLine = true,
         textStyle = MaterialTheme.typography.titleSmall.copy(color = TextPrimary, textAlign = TextAlign.Center, fontFeatureSettings = TABULAR),

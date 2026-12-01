@@ -2,6 +2,7 @@
 
 package com.healthify.app.ui.dashboard
 
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -39,6 +40,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.healthify.app.data.db.CheckInEntity
 import com.healthify.app.data.db.MealEntryEntity
@@ -72,6 +74,7 @@ import com.healthify.app.ui.theme.*
 import com.healthify.app.units.UnitsReview
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -154,6 +157,7 @@ class DashboardViewModel(
 
     private val slow = MutableStateFlow<Slow?>(null)
     private var loadJob: Job? = null
+    private var lastBackfill = 0L
 
     init {
         // Today's Room rows (re-keyed when the day rolls over at 04:00), the
@@ -197,6 +201,31 @@ class DashboardViewModel(
                 hcStepsKnown = healthData.stepsKnown,
                 hcSleepKnown = healthData.sleepKnown,
             )
+            if (healthData.isAvailable) backfillRecent()
+        }
+    }
+
+    /**
+     * Steps keep counting after the check-in, and watches sync late. The
+     * last two days' check-ins take Health Connect's final numbers, so
+     * Insights doesn't keep a day's 8 PM count. At most every half hour.
+     */
+    private suspend fun backfillRecent() {
+        val now = SystemClock.elapsedRealtime()
+        if (lastBackfill != 0L && now - lastBackfill < BACKFILL_EVERY_MS) return
+        lastBackfill = now
+        val user = repo.getUserOnce()
+        for (back in 1L..2L) {
+            val day = DayClock.today().minusDays(back)
+            val row = repo.checkInFor(day) ?: continue
+            val data = healthConnectManager.readFor(day)
+            val steps = if (data.stepsKnown) data.stepsToday else row.steps
+            val sleep = if (data.sleepKnown) data.sleepLastNightHours else row.sleepHours
+            if (steps == row.steps && sleep == row.sleepHours) continue
+            val updated = row.copy(steps = steps, sleepHours = sleep)
+            val scored = updated.copy(wellnessScore = HealthScore.of(updated, user))
+            repo.updateLiveMetrics(scored.date, steps, sleep, scored.wellnessScore)
+            viewModelScope.launch { FirebaseSync.syncCheckIn(scored) }
         }
     }
 
@@ -287,6 +316,10 @@ class DashboardViewModel(
         override fun <T : ViewModel> create(c: Class<T>) =
             DashboardViewModel(repo, logRepo, healthConnectManager, streakRepo) as T
     }
+
+    private companion object {
+        const val BACKFILL_EVERY_MS = 30L * 60 * 1000
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -308,6 +341,9 @@ fun DashboardScreen(
     onCheckInYesterday: () -> Unit,
     onNavigateProfile: () -> Unit,
     onConnectHealthConnect: () -> Unit = {},
+    /** The Health Connect card was put away for a while. */
+    healthCardSnoozed: Boolean = false,
+    onDismissHealthCard: () -> Unit = {},
     /** Notifications are off for the app: offer to turn reminders on. */
     remindersOff: Boolean = false,
     onTurnOnReminders: () -> Unit = {},
@@ -330,6 +366,15 @@ fun DashboardScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    // Steps tick up while the page is open.
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(HEALTH_REFRESH_MS)
+                viewModel.load()
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
     // Hold the page until real data arrives: the staggered entrance then
@@ -337,7 +382,7 @@ fun DashboardScreen(
     if (s.loaded) Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(rememberTabScrollState())
             .statusBarsPadding()
             .padding(top = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -399,8 +444,8 @@ fun DashboardScreen(
         // dismissed the first-launch rationale. Tapping it re-opens that
         // same rationale, so there is always an in-app route to the
         // feature and the steps/sleep rings are never silently empty.
-        if (s.healthConnectAvailable && !s.healthConnectConnected) {
-            ConnectHealthConnectCard(onClick = onConnectHealthConnect, modifier = Modifier.staggeredEnter(6))
+        if (s.healthConnectAvailable && !s.healthConnectConnected && !healthCardSnoozed) {
+            ConnectHealthConnectCard(onConnectHealthConnect, onDismissHealthCard, Modifier.staggeredEnter(6))
         }
 
         Spacer(Modifier.height(LocalBottomBarClearance.current + 8.dp))
@@ -447,10 +492,12 @@ fun DashboardScreen(
     }
 }
 
+private const val HEALTH_REFRESH_MS = 2L * 60 * 1000
+
 // ── Header ───────────────────────────────────────────────────────────────────
 @Composable
 private fun DashHeader(name: String?, onAvatar: () -> Unit, modifier: Modifier = Modifier) {
-    val tod = remember { TimeOfDay.now() }
+    val tod = rememberTimeOfDay()
     val greeting = when (tod) {
         TimeOfDay.MORNING -> "Good morning"
         TimeOfDay.DAY     -> "Good afternoon"
@@ -931,10 +978,10 @@ private fun TipCard(tip: String, modifier: Modifier = Modifier) {
 
 // ── Health Connect connect card ──────────────────────────────────────────────
 @Composable
-private fun ConnectHealthConnectCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ConnectHealthConnectCard(onClick: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     GlassCard(modifier.fillMaxWidth().padding(horizontal = 20.dp), tint = Sky, onClick = onClick) {
         Row(
-            Modifier.padding(16.dp),
+            Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -952,7 +999,9 @@ private fun ConnectHealthConnectCard(onClick: () -> Unit, modifier: Modifier = M
                     color = TextMuted
                 )
             }
-            Icon(Icons.Rounded.ChevronRight, null, tint = Sky)
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Rounded.Close, contentDescription = "Not now", tint = TextMuted)
+            }
         }
     }
 }

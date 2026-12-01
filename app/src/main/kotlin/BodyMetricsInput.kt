@@ -42,10 +42,10 @@ class BodyMetricsInput(unit: UnitSystem = UnitSystem.METRIC, heightCm: Float = 0
         showBase()
     }
 
-    fun onHeightCm(text: String) { heightCm = text.filter { it.isDigit() || it == '.' }.take(5); heightEdited = true }
-    fun onHeightFt(text: String) { heightFt = text.filter { it.isDigit() }.take(1); heightEdited = true }
-    fun onHeightIn(text: String) { heightIn = text.filter { it.isDigit() }.take(2); heightEdited = true }
-    fun onWeight(text: String)   { weight   = text.filter { it.isDigit() || it == '.' }.take(5); weightEdited = true }
+    fun onHeightCm(text: String) { heightCm = Decimals.clean(text, 5); heightEdited = true }
+    fun onHeightFt(text: String) { heightFt = Decimals.digits(text, 1); heightEdited = true }
+    fun onHeightIn(text: String) { heightIn = Decimals.digits(text, 2); heightEdited = true }
+    fun onWeight(text: String)   { weight   = Decimals.clean(text, 5); weightEdited = true }
 
     /** Converts whatever is entered into the other unit system. */
     fun switchUnit(to: UnitSystem) {

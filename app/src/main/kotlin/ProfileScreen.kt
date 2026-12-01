@@ -54,6 +54,7 @@ import com.healthify.app.firebase.CloudSyncState
 import com.healthify.app.firebase.FirebaseSync
 import com.healthify.app.ui.theme.*
 import com.healthify.app.units.BodyMetricsInput
+import com.healthify.app.units.Decimals
 import com.healthify.app.units.UnitSystem
 import com.healthify.app.units.Units
 import com.healthify.app.units.UnitsReview
@@ -102,8 +103,9 @@ class ProfileViewModel(private val repo: AppRepository) : ViewModel() {
         }
     }
 
+    // isLoading is true only until the first result: showing the spinner on
+    // every refresh blanked the page and lost the scroll position.
     fun load() = viewModelScope.launch {
-        uiState = uiState.copy(isLoading = true)
         val user = repo.getUserOnce()
         val total = repo.totalCheckIns()
         val avg = if (total > 0) repo.avgScoreSince(30) else 0f
@@ -445,7 +447,7 @@ private fun EditProfileDialog(
     val body = remember { BodyMetricsInput(UnitSystem.of(user.unitSystem), user.heightCm, user.weightKg) }
     var stepGoal by remember { mutableStateOf(user.stepGoal.toString()) }
     var waterGoal by remember { mutableStateOf(user.waterGoalGlasses.toString()) }
-    var sleepGoal by remember { mutableStateOf("%.1f".format(user.sleepGoalHours)) }
+    var sleepGoal by remember { mutableStateOf(Units.plain(user.sleepGoalHours, 1)) }
 
     GlassDialog(onDismiss = onDismiss, accent = Green) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -520,7 +522,7 @@ private fun EditProfileDialog(
                 waterGoal = it.filter { c -> c.isDigit() }.take(2)
             }
             DialogField("🌙 Sleep h", sleepGoal, Modifier.weight(1f), KeyboardType.Decimal) {
-                sleepGoal = it.filter { c -> c.isDigit() || c == '.' }
+                sleepGoal = Decimals.clean(it, 4)
             }
         }
 

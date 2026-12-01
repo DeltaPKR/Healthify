@@ -10,6 +10,7 @@ import android.view.WindowManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,7 +56,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.cos
@@ -106,6 +110,32 @@ fun rememberHasBeenVisible(): Boolean {
     return seen
 }
 
+/** Emits when the user taps the tab they're already on. */
+val LocalTabReselect = staticCompositionLocalOf<SharedFlow<Unit>?> { null }
+
+/** A tab page's scroll state: tapping its tab again scrolls it to the top. */
+@Composable
+fun rememberTabScrollState(): ScrollState {
+    val state = rememberScrollState()
+    val reselect = LocalTabReselect.current
+    LaunchedEffect(reselect) { reselect?.collect { state.animateScrollTo(0) } }
+    return state
+}
+
+/** The part of the day, kept current while the app stays open. */
+@Composable
+fun rememberTimeOfDay(): TimeOfDay {
+    var tod by remember { mutableStateOf(TimeOfDay.now()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tod = TimeOfDay.now() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            tod = TimeOfDay.now()
+        }
+    }
+    return tod
+}
+
 /**
  * App-wide aurora tint. The root AuroraBackground reads it; a full-screen
  * flow (check-in) sets it while shown so the one shared backdrop shifts
@@ -130,7 +160,7 @@ object Aurora {
 @Composable
 fun AuroraBackground(
     modifier: Modifier = Modifier,
-    palette: AuroraPalette = remember { auroraFor(TimeOfDay.now()) },
+    palette: AuroraPalette = auroraFor(rememberTimeOfDay()),
     tint: Color? = null,
     intensity: Float = 1f
 ) {

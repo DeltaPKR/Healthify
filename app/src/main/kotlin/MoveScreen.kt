@@ -45,7 +45,7 @@ import com.healthify.app.workout.WorkoutRepository
 import com.healthify.app.Entitlements
 import com.healthify.app.Feature
 import kotlinx.coroutines.launch
-import java.time.DayOfWeek
+import com.healthify.app.time.Weeks
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Date
@@ -65,6 +65,8 @@ fun MoveScreen(
     workoutRepo: WorkoutRepository,
     healthSync: WorkoutHealthSync,
     stepsToday: Int,
+    /** False when nothing supplied a step count: shown as "—", never as 0. */
+    stepsKnown: Boolean,
     stepGoal: Int,
     healthConnected: Boolean,
     showCalories: Boolean,
@@ -76,10 +78,10 @@ fun MoveScreen(
     onOpenSummary: (Long) -> Unit,
 ) {
     val today by remember { DayClock.todayIsoFlow() }.collectAsState(DayClock.todayIso())
-    val monday = remember(today) { LocalDate.parse(today).with(DayOfWeek.MONDAY) }
+    val weekStart = remember(today) { Weeks.startOf(LocalDate.parse(today)) }
     val workouts by remember(today) { logRepo.workoutsFlow(today) }.collectAsState(initial = null)
-    val week by remember(monday) {
-        logRepo.minutesByDayFlow(DayClock.iso(monday), DayClock.iso(monday.plusDays(6)))
+    val week by remember(weekStart) {
+        logRepo.minutesByDayFlow(DayClock.iso(weekStart), DayClock.iso(weekStart.plusDays(6)))
     }.collectAsState(initial = emptyList())
     val routines by remember { workoutRepo.routinesFlow() }.collectAsState(initial = emptyList())
     val active by remember { workoutRepo.activeSessionFlow() }.collectAsState(initial = null)
@@ -103,12 +105,12 @@ fun MoveScreen(
             Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberTabScrollState())
                 .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             active?.let { ActiveWorkoutCard(it, onResume = { onOpenWorkout(it.id) }) }
-            StepsCard(stepsToday, stepGoal.coerceAtLeast(1), healthConnected, Modifier.staggeredEnter(0))
+            StepsCard(stepsToday, stepsKnown, stepGoal.coerceAtLeast(1), healthConnected, Modifier.staggeredEnter(0))
             WorkoutsCard(
                 routines      = routines,
                 onOpen        = onOpenRoutine,
@@ -117,7 +119,7 @@ fun MoveScreen(
                 onLibrary     = onOpenLibrary,
                 modifier      = Modifier.staggeredEnter(1)
             )
-            WeekCard(monday, LocalDate.parse(today), minutesByDate, Modifier.staggeredEnter(2))
+            WeekCard(weekStart, LocalDate.parse(today), minutesByDate, Modifier.staggeredEnter(2))
             TodayCard(
                 workouts     = list.filter { it.endedAt != null },
                 showCalories = showCalories,
@@ -158,14 +160,14 @@ fun MoveScreen(
 }
 
 @Composable
-private fun StepsCard(steps: Int, goal: Int, healthConnected: Boolean, modifier: Modifier = Modifier) {
+private fun StepsCard(steps: Int, known: Boolean, goal: Int, healthConnected: Boolean, modifier: Modifier = Modifier) {
     val progress by animateFloatAsState((steps.toFloat() / goal).coerceIn(0f, 1f), tween(900), label = "steps")
     GlassCard(modifier.fillMaxWidth(), tint = StepsTint) {
         Column(Modifier.padding(18.dp)) {
             Text("STEPS TODAY", style = MaterialTheme.typography.labelSmall, color = TextMuted)
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text("%,d".format(steps), style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = TABULAR),
+                Text(if (known) "%,d".format(steps) else "—", style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = TABULAR),
                     color = TextPrimary)
                 Text("  / %,d".format(goal), style = MaterialTheme.typography.titleMedium, color = TextMuted,
                     modifier = Modifier.padding(bottom = 6.dp))
@@ -184,8 +186,8 @@ private fun StepsCard(steps: Int, goal: Int, healthConnected: Boolean, modifier:
             Text(
                 when {
                     steps >= goal -> "Goal reached — every extra step is a bonus 🏆"
-                    steps == 0 && !healthConnected -> "Connect Health Connect on Home to count steps automatically."
-                    steps == 0    -> "No steps yet today. A short walk gets things going."
+                    !known && !healthConnected -> "Connect Health Connect on Home to count steps automatically."
+                    !known        -> "No steps from Health Connect yet today. A short walk gets things going."
                     else          -> "%,d to go. A 10-minute walk is about 1,000 steps.".format(goal - steps)
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -197,13 +199,13 @@ private fun StepsCard(steps: Int, goal: Int, healthConnected: Boolean, modifier:
 
 @Composable
 private fun WeekCard(
-    monday: LocalDate,
+    weekStart: LocalDate,
     today: LocalDate,
     minutesByDate: Map<String, Int>,
     modifier: Modifier = Modifier
 ) {
     val total = minutesByDate.values.sum()
-    val days = (0..6).map { monday.plusDays(it.toLong()) }
+    val days = (0..6).map { weekStart.plusDays(it.toLong()) }
     // Bars scale to the busiest day, but never below a daily share of the
     // weekly target so one 10-minute walk doesn't fill its bar.
     val scale = maxOf(minutesByDate.values.maxOrNull() ?: 0, WEEKLY_ACTIVE_MINUTES_TARGET / 5)

@@ -82,6 +82,7 @@ class HealthifyApp : Application() {
     override fun onCreate() {
         super.onCreate()
         _instance = this
+        AppForeground.register(this)
 
         // Before anything reads prefs or opens Room: a restored install can
         // carry prefs that describe a database it doesn't have.

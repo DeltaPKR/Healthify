@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -42,6 +43,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import android.content.Intent
@@ -125,7 +129,9 @@ import com.healthify.app.ui.theme.Sky
 import com.healthify.app.ui.theme.Green
 import com.healthify.app.ui.theme.HealthifyTheme
 import com.healthify.app.ui.theme.LocalBottomBarClearance
+import com.healthify.app.ui.snack.SnackHost
 import com.healthify.app.ui.theme.LocalReducedMotion
+import com.healthify.app.ui.theme.LocalTabReselect
 import com.healthify.app.ui.theme.LocalTabVisible
 import com.healthify.app.ui.theme.SurfaceCard
 import com.healthify.app.ui.theme.TextMuted
@@ -145,6 +151,8 @@ internal const val KEY_HC_PERMS_ASKED   = "hc_perms_asked"
 internal const val KEY_FERN_INTRO_SEEN  = "fern_intro_seen"
 private const val KEY_REMINDERS_CARD_SNOOZED_UNTIL = "reminders_card_snoozed_until"
 private const val REMINDERS_CARD_SNOOZE_MS = 14L * 24 * 60 * 60 * 1000
+private const val KEY_HEALTH_CARD_SNOOZED_UNTIL = "health_card_snoozed_until"
+private const val HEALTH_CARD_SNOOZE_MS = 30L * 24 * 60 * 60 * 1000
 
 // ── Navigation routes ────────────────────────────────────────────────────────
 object Routes {
@@ -232,8 +240,9 @@ fun HealthifyNavGraph() {
         val user = repo.getUserOnce()
         resolvedRoute = if (user?.onboardingComplete == true) Routes.MAIN else Routes.ONBOARDING
     }
+    // A tap on a notification or shortcut goes straight to its screen.
     LaunchedEffect(Unit) {
-        delay(SPLASH_MIN_DURATION_MS)
+        if (NavRequests.pending.value == null) delay(SPLASH_MIN_DURATION_MS)
         splashTimeElapsed = true
     }
 
@@ -288,6 +297,10 @@ fun HealthifyNavGraph() {
         }
     }
 
+    val entry by navController.currentBackStackEntryAsState()
+    val onTabs = entry?.destination?.route == Routes.MAIN
+
+    Box(Modifier.fillMaxSize()) {
     NavHost(
         navController    = navController,
         startDestination = startRoute,
@@ -469,6 +482,16 @@ fun HealthifyNavGraph() {
             }
         }
     }
+
+    // Clears the floating nav on the tabs, the bottom button elsewhere.
+    SnackHost(
+        Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(bottom = if (onTabs) 104.dp else 88.dp)
+    )
+    }
 }
 
 /** Hands exercise ids picked in the library (pick mode) to this destination once. */
@@ -524,6 +547,15 @@ private fun MainTabs(navController: NavHostController) {
         scope.launch { pagerState.scrollToPage(page) }
     }
 
+    // Tapping the tab you're on scrolls it back to the top.
+    val reselect = remember { List(TAB_COUNT) { MutableSharedFlow<Unit>(extraBufferCapacity = 1) } }
+    fun onTab(page: Int) {
+        if (pagerState.currentPage == page) reselect[page].tryEmit(Unit) else goTo(page)
+    }
+
+    // Back from another tab goes to Home first, then out of the app.
+    BackHandler(enabled = pagerState.currentPage != TAB_HOME) { goTo(TAB_HOME) }
+
     // A deep link asked for a tab (notification, shortcut). Collected for
     // the same reason as the deep links above.
     LaunchedEffect(Unit) {
@@ -570,7 +602,8 @@ private fun MainTabs(navController: NavHostController) {
                 CompositionLocalProvider(
                     LocalViewConfiguration provides childViewConfig,
                     LocalBottomBarClearance provides clearance,
-                    LocalTabVisible provides (pagerState.currentPage == page)
+                    LocalTabVisible provides (pagerState.currentPage == page),
+                    LocalTabReselect provides reselect[page]
                 ) {
                     when (page) {
                         TAB_HOME     -> DashboardPage(
@@ -590,6 +623,7 @@ private fun MainTabs(navController: NavHostController) {
                             workoutRepo     = app.workoutRepository,
                             healthSync      = app.workoutHealthSync,
                             stepsToday      = dashVm.uiState.stepsToday,
+                            stepsKnown      = dashVm.uiState.stepsKnown,
                             stepGoal        = dashVm.uiState.user?.stepGoal ?: 10_000,
                             healthConnected = dashVm.uiState.healthConnectConnected,
                             showCalories    = dashVm.uiState.user?.countCalories == true,
@@ -614,11 +648,11 @@ private fun MainTabs(navController: NavHostController) {
             pagePosition    = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
             canCheckIn      = dashVm.uiState.canCheckIn,
             ready           = dashVm.uiState.loaded,
-            onHome          = { goTo(TAB_HOME) },
-            onFood          = { goTo(TAB_FOOD) },
+            onHome          = { onTab(TAB_HOME) },
+            onFood          = { onTab(TAB_FOOD) },
             onCheckIn       = { navController.navigate(Routes.checkIn()) },
-            onMove          = { goTo(TAB_MOVE) },
-            onInsights      = { goTo(TAB_INSIGHTS) },
+            onMove          = { onTab(TAB_MOVE) },
+            onInsights      = { onTab(TAB_INSIGHTS) },
             modifier        = Modifier
                 .align(Alignment.BottomCenter)
                 .onSizeChanged { navHeightPx = it.height }
@@ -651,6 +685,7 @@ private fun DashboardPage(
 
     var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(ctx).areNotificationsEnabled()) }
     var remindersSnoozedUntil by remember { mutableLongStateOf(prefs.getLong(KEY_REMINDERS_CARD_SNOOZED_UNTIL, 0L)) }
+    var healthSnoozedUntil by remember { mutableLongStateOf(prefs.getLong(KEY_HEALTH_CARD_SNOOZED_UNTIL, 0L)) }
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { notificationsOn = NotificationManagerCompat.from(ctx).areNotificationsEnabled() }
@@ -693,6 +728,11 @@ private fun DashboardPage(
         // Re-opens the same rationale onboarding shows, so a user who tapped
         // "Not now" (or never saw it) can still connect later.
         onConnectHealthConnect  = { showHcRationale = true },
+        healthCardSnoozed       = System.currentTimeMillis() < healthSnoozedUntil,
+        onDismissHealthCard     = {
+            healthSnoozedUntil = System.currentTimeMillis() + HEALTH_CARD_SNOOZE_MS
+            prefs.edit().putLong(KEY_HEALTH_CARD_SNOOZED_UNTIL, healthSnoozedUntil).apply()
+        },
         remindersOff            = !notificationsOn && System.currentTimeMillis() > remindersSnoozedUntil,
         onTurnOnReminders       = {
             val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -812,14 +852,14 @@ private fun ProfilePage(
 }
 
 // Long enough for the logo to land, short enough not to tax a daily open.
-private const val SPLASH_MIN_DURATION_MS = 700L
+private const val SPLASH_MIN_DURATION_MS = 300L
 
 @Composable
 private fun SplashScreen() {
     val reduced = LocalReducedMotion.current
     val intro = remember { Animatable(if (reduced) 1f else 0f) }
     LaunchedEffect(Unit) {
-        intro.animateTo(1f, animationSpec = tween(durationMillis = 520, easing = EaseOutBack))
+        intro.animateTo(1f, animationSpec = tween(durationMillis = 260, easing = EaseOutBack))
     }
     // Two heartbeat ripples expanding out of the logo, half a cycle apart.
     val ripple = rememberInfiniteTransition(label = "splashRipple").animateFloat(
