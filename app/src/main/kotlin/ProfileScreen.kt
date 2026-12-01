@@ -52,6 +52,9 @@ import com.healthify.app.time.DayClock
 import com.healthify.app.data.repository.AppRepository
 import com.healthify.app.firebase.CloudSyncState
 import com.healthify.app.firebase.FirebaseSync
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.SfxKind
+import com.healthify.app.sound.Sounds
 import com.healthify.app.ui.theme.*
 import com.healthify.app.units.BodyMetricsInput
 import com.healthify.app.units.Decimals
@@ -337,6 +340,18 @@ fun ProfileScreen(
             if (focus.isNotEmpty()) {
                 SectionLabel("Your focus")
                 ChipFlow(FocusArea.entries.filter { it in focus }.map { "${it.emoji} ${it.label}" }, color = Green, dim = GreenDim)
+            }
+
+            // ── Settings ─────────────────────────────────────────────────
+            SectionLabel("Settings")
+            GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SwitchRow("🎵 Sound effects", "Drops, chimes and leaves. Silent when your phone is.",
+                        Sounds.effectsOn, Sounds::turnEffects)
+                    HorizontalDivider(color = Divider)
+                    SwitchRow("⏱️ Workout timer sounds", "The 3-2-1, the end of a set and the end of a rest.",
+                        Sounds.cuesOn, Sounds::turnCues)
+                }
             }
 
             // ── Privacy ──────────────────────────────────────────────────
@@ -959,5 +974,11 @@ private fun DebugTools(modifier: Modifier = Modifier) {
         }
         GhostButton("Fire streak heads-up", { scope.launch { StreakAlarm.fire(ctx, force = true) } },
             Modifier.fillMaxWidth(), height = 40.dp)
+        LaunchedEffect(Unit) { Sounds.warmUp(SfxKind.CUE) }
+        Sfx.entries.chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { GhostButton(it.name.take(8), { Sounds.play(it) }, Modifier.weight(1f), height = 36.dp) }
+            }
+        }
     }
 }

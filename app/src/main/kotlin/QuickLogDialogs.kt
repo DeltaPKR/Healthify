@@ -26,6 +26,8 @@ import com.healthify.app.data.db.WorkoutSessionEntity
 import com.healthify.app.logs.ActivityType
 import com.healthify.app.logs.MealQuality
 import com.healthify.app.logs.MealType
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.Sounds
 import com.healthify.app.ui.theme.*
 import com.healthify.app.units.Decimals
 import com.healthify.app.units.Units
@@ -127,7 +129,11 @@ fun MealLogDialog(
             GlowButton(
                 text = "Save",
                 onClick = {
-                    quality?.let { haptics.confirm(); onSave(type, name.trim(), it, grams.toFloatOrNull()) }
+                    quality?.let {
+                        haptics.confirm()
+                        Sounds.play(Sfx.POP)
+                        onSave(type, name.trim(), it, grams.toFloatOrNull())
+                    }
                 },
                 modifier = Modifier.weight(1f),
                 accent = Gold,
@@ -205,7 +211,7 @@ fun ActivityLogDialog(
             else GhostButton("Cancel", onDismiss, Modifier.weight(1f))
             GlowButton(
                 text = "Save",
-                onClick = { haptics.confirm(); onSave(type, minutes) },
+                onClick = { haptics.confirm(); Sounds.play(Sfx.POP); onSave(type, minutes) },
                 modifier = Modifier.weight(1f),
                 height = 52.dp
             )

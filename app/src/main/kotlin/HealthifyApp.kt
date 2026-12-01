@@ -1,5 +1,6 @@
 package com.healthify.app
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import androidx.room.Room
@@ -23,6 +24,8 @@ import com.healthify.app.analytics.Analytics
 import com.healthify.app.data.db.ReminderKind
 import com.healthify.app.streak.StreakRepository
 import com.healthify.app.score.HealthScore
+import com.healthify.app.sound.SfxKind
+import com.healthify.app.sound.Sounds
 import com.healthify.app.units.UnitsReview
 import com.healthify.app.workout.WorkoutRepository
 import kotlinx.coroutines.CoroutineScope
@@ -83,6 +86,13 @@ class HealthifyApp : Application() {
         super.onCreate()
         _instance = this
         AppForeground.register(this)
+        Sounds.init(this, appScope)
+        // Loaded with the first screen, never for a notification or a reboot.
+        AppForeground.addListener(object : AppForeground.Listener {
+            override fun onActivityShown(activity: Activity, first: Boolean) {
+                if (first && Sounds.effectsOn) Sounds.warmUp(SfxKind.EFFECT)
+            }
+        })
 
         // Before anything reads prefs or opens Room: a restored install can
         // carry prefs that describe a database it doesn't have.

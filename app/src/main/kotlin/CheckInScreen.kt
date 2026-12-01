@@ -52,6 +52,9 @@ import com.healthify.app.logs.MealQuality
 import com.healthify.app.analytics.Analytics
 import com.healthify.app.analytics.Event
 import com.healthify.app.score.HealthScore
+import com.healthify.app.sound.Pitch
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.Sounds
 import com.healthify.app.streak.StreakMath
 import com.healthify.app.streak.StreakRepository
 import com.healthify.app.streak.StreakStatus
@@ -380,7 +383,13 @@ fun CheckInScreen(
             if (step < total) {
                 GlowButton(
                     text    = if (step == total - 1) "Finish ✨" else "Next",
-                    onClick = { if (canProceed()) { haptics.tick(); current = questions[step + 1] } },
+                    onClick = {
+                        if (canProceed()) {
+                            haptics.tick()
+                            Sounds.play(Sfx.STEP, Pitch.step(step))
+                            current = questions[step + 1]
+                        }
+                    },
                     accent  = accent,
                     enabled = canProceed()
                 )
@@ -539,7 +548,7 @@ private fun QMood(n: Int, selected: Int, late: Boolean, onSelect: (Int) -> Unit)
                                 else Brush.verticalGradient(listOf(GlassFillTop, GlassFillBottom))
                             )
                             .border(1.5.dp, if (sel) m.color else GlassBorderTop, CircleShape)
-                            .clickable(role = Role.RadioButton) { haptics.confirm(); onSelect(i) }
+                            .clickable(role = Role.RadioButton) { haptics.confirm(); Sounds.play(Sfx.TAP, Pitch.step(i)); onSelect(i) }
                             .semantics { contentDescription = m.label; this.selected = sel },
                         contentAlignment = Alignment.Center
                     ) {
@@ -617,10 +626,11 @@ private fun QWater(n: Int, value: Int, goal: Int, logged: Int, late: Boolean, on
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundGlassButton(Icons.Rounded.Remove, "One glass less", TextPrimary, enabled = value > 0) {
-                haptics.tick(); onValue(value - 1)
+                haptics.tick(); Sounds.water(value, value - 1, goal); onValue(value - 1)
             }
             RoundGlassButton(Icons.Rounded.Add, "One more glass", Sky, enabled = value < maxValue) {
                 if (value + 1 == goal) haptics.confirm() else haptics.tick()
+                Sounds.water(value, value + 1, goal)
                 onValue(value + 1)
                 bump()
             }
@@ -742,7 +752,7 @@ private fun QFood(n: Int, selected: String, fromMeals: Int, onSelect: (String) -
                         shape = RoundedCornerShape(22.dp),
                         tint = if (sel) Gold else null,
                         borderBrush = if (sel) SolidColor(Gold) else null,
-                        onClick = { haptics.confirm(); onSelect(f.key) }
+                        onClick = { haptics.confirm(); Sounds.play(Sfx.TAP); onSelect(f.key) }
                     ) {
                         Box(Modifier.fillMaxSize()) {
                             Column(
@@ -915,7 +925,7 @@ private fun QRating(n: Int, selected: Int, late: Boolean, onSelect: (Int) -> Uni
                             indication = null,
                             role = Role.RadioButton,
                             onClickLabel = "$n star${if (n > 1) "s" else ""}"
-                        ) { haptics.confirm(); onSelect(n) },
+                        ) { haptics.confirm(); Sounds.play(Sfx.TAP, Pitch.step(n - 1)); onSelect(n) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(

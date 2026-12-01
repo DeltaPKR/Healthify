@@ -1,9 +1,12 @@
 package com.healthify.app.ui.fern
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,6 +18,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,7 +27,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -36,14 +43,18 @@ import com.healthify.app.fern.FernModel
 import com.healthify.app.fern.FernSpecies
 import com.healthify.app.fern.FernStage
 import com.healthify.app.fern.FernState
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.Sounds
 import com.healthify.app.streak.StreakMath
 import com.healthify.app.streak.StreakSnapshot
 import com.healthify.app.streak.StreakStatus
 import com.healthify.app.ui.theme.*
 import com.healthify.app.time.Weeks
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.random.Random
 
 /** Accent for the streak's state; shared by the card and the celebration. */
 fun streakAccent(snap: StreakSnapshot): Color = when (snap.streak.status) {
@@ -263,9 +274,35 @@ fun FernSheet(
     onDismiss: () -> Unit,
 ) {
     val fern = snap.fern
+    val haptics = rememberHaptics()
+    val reduced = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
+    // Touch the fern and it rustles, rocking about its pot.
+    val rock = remember { Animatable(0f) }
     GlassDialog(onDismiss = onDismiss, accent = Green) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            FernCanvas(fern, Modifier.size(190.dp), description = "Your fern: ${FernModel.describe(fern)}")
+            FernCanvas(
+                fern,
+                Modifier
+                    .size(190.dp)
+                    .graphicsLayer {
+                        rotationZ = rock.value
+                        transformOrigin = TransformOrigin(0.5f, 0.92f)
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClickLabel = "Rustle the leaves"
+                    ) {
+                        haptics.tick()
+                        Sounds.play(Sfx.RUSTLE, 0.92f + Random.nextFloat() * 0.2f)
+                        if (!reduced) scope.launch {
+                            rock.snapTo(0f)
+                            rock.animateTo(0f, spring(dampingRatio = 0.18f, stiffness = 220f), initialVelocity = 130f)
+                        }
+                    },
+                description = "Your fern: ${FernModel.describe(fern)}"
+            )
         }
         Spacer(Modifier.height(8.dp))
         Text(

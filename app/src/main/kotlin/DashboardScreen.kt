@@ -59,6 +59,7 @@ import com.healthify.app.fern.Appearance
 import com.healthify.app.fern.FernSpecies
 import com.healthify.app.focus.FocusArea
 import com.healthify.app.score.HealthScore
+import com.healthify.app.sound.Sounds
 import com.healthify.app.streak.StreakRepository
 import com.healthify.app.streak.StreakSnapshot
 import com.healthify.app.time.DayClock
@@ -689,7 +690,7 @@ private fun QuickLogRow(
             Modifier.weight(1f).fillMaxHeight(),
             shape = RoundedCornerShape(20.dp),
             tint = WaterEnd,
-            onClick = { haptics.tick(); onWater(1) }
+            onClick = { haptics.tick(); Sounds.water(water, water + 1, waterGoal); onWater(1) }
         ) {
             Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -700,7 +701,11 @@ private fun QuickLogRow(
                             Modifier
                                 .size(32.dp)
                                 .clip(CircleShape)
-                                .clickable(onClickLabel = "Remove a glass") { haptics.tick(); onWater(-1) },
+                                .clickable(onClickLabel = "Remove a glass") {
+                                    haptics.tick()
+                                    Sounds.water(water, water - 1, waterGoal)
+                                    onWater(-1)
+                                },
                             contentAlignment = Alignment.Center
                         ) { Icon(Icons.Rounded.Remove, "Remove a glass", tint = TextMuted, modifier = Modifier.size(18.dp)) }
                     }

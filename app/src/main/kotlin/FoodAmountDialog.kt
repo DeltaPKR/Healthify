@@ -18,6 +18,8 @@ import com.healthify.app.data.db.MealEntryEntity
 import com.healthify.app.logs.MealQuality
 import com.healthify.app.logs.MealType
 import com.healthify.app.nutrition.Portion
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.Sounds
 import com.healthify.app.ui.logs.ChoiceTile
 import com.healthify.app.ui.theme.*
 import com.healthify.app.units.Decimals
@@ -144,7 +146,7 @@ fun FoodAmountDialog(
             GhostButton("Cancel", onDismiss, Modifier.weight(1f))
             GlowButton(
                 text = "Log it",
-                onClick = { quality?.let { haptics.confirm(); onSave(type, grams, it) } },
+                onClick = { quality?.let { haptics.confirm(); Sounds.play(Sfx.POP); onSave(type, grams, it) } },
                 modifier = Modifier.weight(1f),
                 accent = Gold,
                 enabled = quality != null && grams in 1f..5000f,

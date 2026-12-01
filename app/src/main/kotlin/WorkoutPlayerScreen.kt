@@ -1,7 +1,5 @@
 package com.healthify.app.ui.workout
 
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -39,6 +37,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.healthify.app.data.db.WorkoutSessionEntity
 import com.healthify.app.data.db.WorkoutSetEntity
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.SfxKind
+import com.healthify.app.sound.Sounds
 import com.healthify.app.ui.theme.*
 import com.healthify.app.units.UnitSystem
 import com.healthify.app.workout.*
@@ -324,6 +325,13 @@ fun WorkoutPlayerScreen(
     LaunchedEffect(vm.gone) { if (vm.gone) onLeave() }
 
     val records = remember(sets, vm.history.toMap()) { vm.liveRecords(sets) }
+    // A new personal record gets its own sound; re-opening the player doesn't.
+    var heard by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(records.size, vm.loaded) {
+        if (!vm.loaded) return@LaunchedEffect
+        if (heard in 0 until records.size) Sounds.play(Sfx.RECORD)
+        heard = records.size
+    }
     val s = session
 
     Scaffold(
@@ -359,7 +367,7 @@ fun WorkoutPlayerScreen(
                     logged = sets.filter { it.slot == item.key },
                     records = records,
                     unit = unit,
-                    onTick = { haptics.confirm() },
+                    onTick = { haptics.confirm(); Sounds.play(Sfx.POP) },
                     onInstructions = { vm.exercises[item.exerciseId]?.let { instructionsFor = it } },
                     onRemove = { if (sets.any { it.slot == item.key }) removeAsk = item else vm.removeExercise(item) },
                 )
@@ -672,20 +680,17 @@ private fun KeepScreenOn() {
     }
 }
 
-/** Beeps on the notification stream (silent when the phone is) plus haptics. */
+/** Timer sounds (silent when the phone is, or switched off in Profile) plus haptics. */
 @Composable
 private fun CuePlayer(vm: WorkoutViewModel, haptics: Haptics) {
-    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull() }
-    DisposableEffect(tone) { onDispose { tone?.release() } }
     LaunchedEffect(vm) {
+        Sounds.warmUp(SfxKind.CUE)
         vm.cues.collect { cue ->
-            runCatching {
-                when (cue) {
-                    Cue.COUNT     -> { tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120); haptics.tick() }
-                    Cue.GO        -> { tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 250); haptics.confirm() }
-                    Cue.DONE      -> { tone?.startTone(ToneGenerator.TONE_PROP_ACK, 400); haptics.heavy() }
-                    Cue.REST_OVER -> { tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 400); haptics.heavy() }
-                }
+            when (cue) {
+                Cue.COUNT     -> { Sounds.play(Sfx.COUNT); haptics.tick() }
+                Cue.GO        -> { Sounds.play(Sfx.GO); haptics.confirm() }
+                Cue.DONE      -> { Sounds.play(Sfx.DONE); haptics.heavy() }
+                Cue.REST_OVER -> { Sounds.play(Sfx.REST_OVER); haptics.heavy() }
             }
         }
     }

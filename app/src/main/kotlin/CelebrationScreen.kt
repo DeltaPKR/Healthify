@@ -35,6 +35,8 @@ import com.healthify.app.fern.FernModel
 import com.healthify.app.fern.FernSpecies
 import com.healthify.app.fern.FernState
 import com.healthify.app.score.HealthScore
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.Sounds
 import com.healthify.app.streak.StreakMath
 import com.healthify.app.ui.dashboard.ActivityRings
 import com.healthify.app.ui.dashboard.RingSpec
@@ -98,6 +100,7 @@ fun CelebrationScreen(data: CelebrationData, onDone: () -> Unit) {
         delay(1450)
         confetti = 1                 // ring lands
         haptics.heavy()
+        Sounds.play(if (big) Sfx.MILESTONE else Sfx.COMPLETE)
         stage = 2                    // breakdown
         delay(900)
         stage = 3                    // streak card
@@ -314,7 +317,9 @@ private fun StreakCard(data: CelebrationData, shown: Boolean, ticked: Boolean) {
     val vigor = remember { Animatable(if (reduced) data.fern.vigor else if (data.revived) 0.45f else 0.85f) }
     val unfurl = remember { Animatable(if (data.grewStage && !reduced) 0f else 1f) }
     LaunchedEffect(ticked) {
-        if (!ticked || reduced) return@LaunchedEffect
+        if (!ticked) return@LaunchedEffect
+        if (data.grewStage || data.newSpecies != null) Sounds.play(Sfx.GROW)
+        if (reduced) return@LaunchedEffect
         launch { vigor.animateTo(data.fern.vigor, spring(dampingRatio = 0.45f, stiffness = 120f)) }
         launch { unfurl.animateTo(1f, tween(1400, easing = EaseOutCubic)) }
     }

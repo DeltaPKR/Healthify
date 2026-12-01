@@ -33,6 +33,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.healthify.app.HealthifyApp
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.Sounds
 import com.healthify.app.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +71,7 @@ object Snacks {
 
     fun act(snack: Snack) {
         dismiss(snack)
+        Sounds.play(Sfx.REMOVE)
         snack.onAction?.let { HealthifyApp.instance.appScope.launch { it() } }
     }
 }

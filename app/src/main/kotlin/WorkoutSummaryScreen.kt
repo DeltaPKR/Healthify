@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.healthify.app.health.WorkoutHealthSync
 import com.healthify.app.logs.ActivityType
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.Sounds
 import com.healthify.app.ui.move.HealthConnectOffer
 import com.healthify.app.ui.theme.*
 import com.healthify.app.units.UnitSystem
@@ -56,7 +58,11 @@ fun WorkoutSummaryScreen(
     val records = s?.sets.orEmpty().filter { it.prType != null }
     val recordCount = records.sumOf { PrType.parse(it.prType).size }
     LaunchedEffect(s) {
-        if (s != null && fresh && (records.isNotEmpty() || s.sets.isNotEmpty())) { delay(250); confetti = 1 }
+        if (s != null && fresh && (records.isNotEmpty() || s.sets.isNotEmpty())) {
+            delay(250)
+            confetti = 1
+            Sounds.play(if (records.isNotEmpty()) Sfx.MILESTONE else Sfx.COMPLETE)
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
