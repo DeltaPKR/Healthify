@@ -324,8 +324,8 @@ class DashboardViewModel(
     private fun logged(type: MealType, meal: MealEntryEntity) =
         Snacks.undo("Added to ${type.label.lowercase()}", type.emoji) { logRepo.deleteMeal(meal) }
 
-    fun logActivity(type: ActivityType, minutes: Int) = viewModelScope.launch {
-        val saved = logRepo.logActivity(type, minutes)
+    fun logActivity(type: ActivityType, minutes: Int, startedAt: Long?) = viewModelScope.launch {
+        val saved = logRepo.logActivity(type, minutes, startedAt = startedAt)
         Snacks.undo("${type.label} logged · $minutes min", type.emoji) { logRepo.deleteWorkout(saved) }
     }
 
@@ -405,6 +405,7 @@ fun DashboardScreen(
     waterSheet: @Composable (date: String, onDismiss: () -> Unit) -> Unit = { _, _ -> },
     onSearchFood: (MealType) -> Unit = {},
     onOpenMove: () -> Unit = {},
+    onOpenDay: (LocalDate) -> Unit = {},
     /** A workout that's still running, to pick up again. */
     activeWorkout: WorkoutSessionEntity? = null,
     onResumeWorkout: (Long) -> Unit = {},
@@ -455,6 +456,7 @@ fun DashboardScreen(
         DashHeader(
             name     = s.user?.name,
             onAvatar = onNavigateProfile,
+            onDate   = { onOpenDay(DayClock.today()) },
             modifier = Modifier.staggeredEnter(0)
         )
 
@@ -497,6 +499,7 @@ fun DashboardScreen(
                 snap               = snap,
                 onOpen             = { showFernSheet = true },
                 onCheckInYesterday = onCheckInYesterday,
+                onOpenDay          = onOpenDay,
                 modifier           = Modifier.staggeredEnter(3)
             )
         }
@@ -577,8 +580,9 @@ fun DashboardScreen(
     if (showActivityDialog) {
         ActivityLogDialog(
             existing  = null,
-            onSave    = { type, minutes ->
-                viewModel.logActivity(type, minutes)
+            date      = s.date.ifEmpty { DayClock.todayIso() },
+            onSave    = { type, minutes, startedAt ->
+                viewModel.logActivity(type, minutes, startedAt)
                 showActivityDialog = false
             },
             onDelete  = null,
@@ -607,7 +611,7 @@ private const val HEALTH_REFRESH_MS = 2L * 60 * 1000
 
 // ── Header ───────────────────────────────────────────────────────────────────
 @Composable
-private fun DashHeader(name: String?, onAvatar: () -> Unit, modifier: Modifier = Modifier) {
+private fun DashHeader(name: String?, onAvatar: () -> Unit, onDate: () -> Unit, modifier: Modifier = Modifier) {
     val tod = rememberTimeOfDay()
     val greeting = when (tod) {
         TimeOfDay.MORNING -> "Good morning"
@@ -623,14 +627,23 @@ private fun DashHeader(name: String?, onAvatar: () -> Unit, modifier: Modifier =
         // a long display name doesn't push the avatar off-screen on
         // 320dp devices or at 200% font scale.
         Column(Modifier.weight(1f)) {
-            Text(
-                DayClock.today().format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US)).uppercase(Locale.US),
-                style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClickLabel = "Open today's page", role = Role.Button, onClick = onDate)
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    DayClock.today().format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US)).uppercase(Locale.US),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Icon(Icons.Rounded.ChevronRight, null, tint = TextDim, modifier = Modifier.size(16.dp))
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     greeting,

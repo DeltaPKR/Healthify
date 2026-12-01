@@ -231,7 +231,7 @@ internal fun sameAsLabel(from: String, date: String): String {
 
 /** A day's water under its meals: − and +, and the full sheet on a tap. */
 @Composable
-private fun WaterCard(
+internal fun WaterCard(
     glasses: Int,
     user: UserEntity,
     onOpen: () -> Unit,
@@ -336,7 +336,7 @@ private fun MacroBar(label: String, grams: Int, target: Int, color: Color) {
     }
 }
 
-private fun qualityColor(q: MealQuality?): Color = when (q) {
+internal fun qualityColor(q: MealQuality?): Color = when (q) {
     MealQuality.WELL -> Green
     MealQuality.OK   -> Gold
     MealQuality.POOR -> Coral

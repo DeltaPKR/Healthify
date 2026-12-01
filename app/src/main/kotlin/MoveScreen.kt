@@ -135,8 +135,9 @@ fun MoveScreen(
     if (adding) {
         ActivityLogDialog(
             existing  = null,
-            onSave    = { type, minutes ->
-                scope.launch { logRepo.logActivity(type, minutes, today) }
+            date      = today,
+            onSave    = { type, minutes, startedAt ->
+                scope.launch { logRepo.logActivity(type, minutes, today, startedAt) }
                 adding = false
             },
             onDelete  = null,
@@ -146,8 +147,9 @@ fun MoveScreen(
     editing?.let { w ->
         ActivityLogDialog(
             existing  = w,
-            onSave    = { type, minutes ->
-                scope.launch { logRepo.updateActivity(w, type, minutes) }
+            date      = w.date,
+            onSave    = { type, minutes, startedAt ->
+                scope.launch { logRepo.updateActivity(w, type, minutes, startedAt) }
                 editing = null
             },
             onDelete  = {

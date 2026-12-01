@@ -1,5 +1,6 @@
 package com.healthify.app.ui.logs
 
+import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.healthify.app.HealthifyApp
 import com.healthify.app.data.db.MealEntryEntity
 import com.healthify.app.data.db.WorkoutSessionEntity
 import com.healthify.app.logs.ActivityType
@@ -194,20 +196,32 @@ fun MealLogDialog(
 private val MINUTE_PRESETS = listOf(10, 20, 30, 45, 60)
 
 /**
- * Log or edit a finished activity: kind + minutes. [existing] null means a
- * new entry; [onDelete] is shown only when editing.
+ * Log or edit a finished activity on [date]: kind, minutes and, if it wasn't
+ * just now, when it started. [existing] null means a new entry, which starts
+ * from the last one logged; [onDelete] is shown only when editing. The start
+ * time comes back null when it wasn't touched.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActivityLogDialog(
     existing: WorkoutSessionEntity?,
-    onSave: (type: ActivityType, minutes: Int) -> Unit,
+    date: String,
+    onSave: (type: ActivityType, minutes: Int, startedAt: Long?) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    var type by remember { mutableStateOf(existing?.let { ActivityType.of(it.activityType) } ?: ActivityType.WALK) }
-    var minutes by remember { mutableIntStateOf(existing?.durationMin ?: 30) }
+    val context = LocalContext.current
+    val last = remember { LastActivity.read(context) }
+    var type by remember { mutableStateOf(existing?.let { ActivityType.of(it.activityType) } ?: last.first) }
+    var minutes by remember { mutableIntStateOf(existing?.durationMin ?: last.second) }
+    var started by remember { mutableStateOf<LocalTime?>(null) }
     val haptics = rememberHaptics()
+    // Until a time is picked, what it would be: kept for an edit, ending now for today.
+    val shown = started ?: remember(existing, date, minutes) {
+        val at = existing?.let { e -> (e.endedAt ?: e.startedAt) - minutes * 60_000L }
+            ?: HealthifyApp.instance.logRepository.activityStart(minutes, date)
+        Instant.ofEpochMilli(at).atZone(DayClock.zone()).toLocalTime()
+    }
 
     GlassDialog(onDismiss = onDismiss, accent = Green) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -252,18 +266,43 @@ fun ActivityLogDialog(
             }
         }
 
+        Spacer(Modifier.height(18.dp))
+        TimeField("Started", shown.hour, shown.minute, Green) { h, m -> started = LocalTime.of(h, m) }
+
         Spacer(Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (onDelete != null) GhostButton("Delete", onDelete, Modifier.weight(1f), color = Coral)
             else GhostButton("Cancel", onDismiss, Modifier.weight(1f))
             GlowButton(
                 text = "Save",
-                onClick = { haptics.confirm(); Sounds.play(Sfx.POP); onSave(type, minutes) },
+                onClick = {
+                    haptics.confirm()
+                    Sounds.play(Sfx.POP)
+                    if (existing == null) LastActivity.keep(context, type, minutes)
+                    onSave(type, minutes, started?.let {
+                        WellnessDay.instantOn(LocalDate.parse(date), it.hour, it.minute, DayClock.zone()).toEpochMilli()
+                    })
+                },
                 modifier = Modifier.weight(1f),
                 height = 52.dp
             )
         }
     }
+}
+
+/** The activity logged last, which the next one most likely repeats. */
+private object LastActivity {
+    private const val TYPE = "last_activity"
+    private const val MINUTES = "last_activity_min"
+
+    private fun prefs(context: Context) = context.getSharedPreferences(HealthifyApp.PREFS_FILE, Context.MODE_PRIVATE)
+
+    fun read(context: Context): Pair<ActivityType, Int> = prefs(context).let { p ->
+        ActivityType.of(p.getString(TYPE, null) ?: ActivityType.WALK.key) to p.getInt(MINUTES, 30).coerceIn(5, 600)
+    }
+
+    fun keep(context: Context, type: ActivityType, minutes: Int) =
+        prefs(context).edit().putString(TYPE, type.key).putInt(MINUTES, minutes).apply()
 }
 
 /** A time of day: shows as a chip, and opens into wheels right below it. */

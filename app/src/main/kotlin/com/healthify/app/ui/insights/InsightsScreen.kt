@@ -1,38 +1,26 @@
 package com.healthify.app.ui.insights
 
-import androidx.compose.animation.core.EaseOutCubic
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,34 +28,59 @@ import androidx.compose.ui.unit.sp
 import com.healthify.app.data.db.CheckInEntity
 import com.healthify.app.data.db.UserEntity
 import com.healthify.app.data.repository.AppRepository
+import com.healthify.app.history.HistoryRepository
+import com.healthify.app.history.Patterns
 import com.healthify.app.insights.InsightsMath
 import com.healthify.app.insights.WindowStats
 import com.healthify.app.streak.StreakMath
+import com.healthify.app.streak.StreakRepository
 import com.healthify.app.time.DayClock
 import com.healthify.app.time.Weeks
+import com.healthify.app.ui.charts.ChartColors
+import com.healthify.app.ui.charts.ChartPoint
+import com.healthify.app.ui.charts.LineChart
+import com.healthify.app.ui.charts.Moods
+import com.healthify.app.ui.history.describeDay
 import com.healthify.app.ui.theme.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val MOOD_EMOJIS = listOf("😢", "😕", "😐", "🙂", "😄")
-private val MOOD_COLORS = listOf(Coral, Amber, Gold, Green, Sky)
-
+/**
+ * Looking back: the last week in detail, a month as a calendar, a year in
+ * pixels. Every day on it opens that day's page.
+ */
 @Composable
-fun InsightsScreen(repo: AppRepository, onBack: () -> Unit) {
-    // Observe all check-ins as a Flow so the screen refreshes the moment a
-    // new check-in is saved. The previous implementation used a one-shot
-    // LaunchedEffect(Unit) which only runs once per composition — and
-    // because Insights lives in a HorizontalPager it stays composed across
-    // tab swipes, so a brand-new check-in never appeared until process death.
-    // `null` until the first emission, so the empty state never flashes
-    // for a user who does have history.
+fun InsightsScreen(
+    repo: AppRepository,
+    history: HistoryRepository,
+    streakRepo: StreakRepository,
+    onBack: () -> Unit,
+    onOpenDay: (LocalDate) -> Unit,
+    onOpenJournal: () -> Unit,
+    onOpenWorkouts: () -> Unit,
+) {
+    // Flows, so a new check-in shows at once: the pager keeps this page
+    // composed across tab swipes. Null until the first emission, so the
+    // empty state never flashes for a user who does have history.
     val allCheckIns by repo.getAllCheckIns().collectAsState(initial = null)
     val user by repo.getUser().collectAsState(initial = null)
+    val snap by remember { streakRepo.snapshots() }.collectAsState(initial = null)
+    val todayIso by remember { DayClock.todayIsoFlow() }.collectAsState(DayClock.todayIso())
+    val today = remember(todayIso) { LocalDate.parse(todayIso) }
+    var range by rememberSaveable { mutableStateOf(InsightsRange.WEEK) }
 
     Scaffold(
-        topBar = { TabHeader("Insights", kicker = "Your trends", onBack = onBack) },
+        topBar = {
+            Column {
+                TabHeader("Insights", kicker = "Your trends", onBack = onBack)
+                if (allCheckIns?.isNotEmpty() == true) Segments(
+                    InsightsRange.entries.map { it to it.label }, range, { range = it },
+                    Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
+                )
+            }
+        },
         containerColor = Color.Transparent,
         // The floating nav + LocalBottomBarClearance own the bottom inset.
         contentWindowInsets = WindowInsets(0)
@@ -77,81 +90,104 @@ fun InsightsScreen(repo: AppRepository, onBack: () -> Unit) {
             EmptyInsights(pad)
             return@Scaffold
         }
+        val first = remember(all) { runCatching { LocalDate.parse(all.last().date) }.getOrDefault(today).coerceAtMost(today) }
+        val bridged = remember(snap) { snap?.streak?.bridged.orEmpty().toSet() }
 
-        // Real date windows: the last 7 days vs the 7 before, however many
-        // check-ins they hold. The trend plots the last 14 days, or the
-        // last 14 check-ins when the user hasn't checked in lately.
-        val today    = DayClock.today()
-        val checkIns = remember(all, today) { InsightsMath.window(all, today.minusDays(6), today) }
-        val previous = remember(all, today) { InsightsMath.window(all, today.minusDays(13), today.minusDays(7)) }
-        val trend    = remember(all, today) {
-            InsightsMath.window(all, today.minusDays(13), today).sortedBy { it.date }
-                .takeIf { it.size >= 2 } ?: all.take(14).reversed()
-        }
-        val recent   = remember(all) { all.take(7) }
-
-        // This calendar week, for the mood strip.
-        val weekCheckIns = remember(all, today) {
-            val start = Weeks.startOf(today)
-            InsightsMath.window(all, start, start.plusDays(6))
-        }
-
-        val week     = InsightsMath.stats(checkIns)
-        val avgScore = week.avgScore ?: 0f
-        val prevAvg  = InsightsMath.stats(previous).avgScore
-        val bestDay  = (checkIns.ifEmpty { recent }).maxByOrNull { it.wellnessScore }
-
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .verticalScroll(rememberTabScrollState())
-                .padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            TrendCard(trend, avgScore, prevAvg, week.count, Modifier.staggeredEnter(0))
-
-            // Four across normally; 2 × 2 at large font scales.
-            val stats = listOf(
-                listOf("⭐", "Score", week.avgScore?.roundToInt()?.toString() ?: "—") to Green,
-                listOf("🚶", "Steps", week.avgSteps?.let(::compact) ?: "—") to StepsTint,
-                listOf("💧", "Water", week.avgWater?.let { "%.1f".format(it) } ?: "—") to Sky,
-                listOf("🌙", "Sleep", week.avgSleep?.let { "%.1fh".format(it) } ?: "—") to Lavender
-            )
-            val perRow = if (LocalDensity.current.fontScale > 1.3f) 2 else 4
-            Column(Modifier.staggeredEnter(1), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                stats.chunked(perRow).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        row.forEach { (t, c) -> StatTile(Modifier.weight(1f), t[0], t[1], t[2], c) }
-                    }
+        key(range) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(pad)
+                    .verticalScroll(rememberTabScrollState())
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                when (range) {
+                    InsightsRange.WEEK  -> WeekInsights(all, user, history, today, onOpenDay)
+                    InsightsRange.MONTH -> MonthInsights(history, user, today, first, bridged, onOpenDay)
+                    InsightsRange.YEAR  -> YearInsights(history, user, today, first, bridged, onOpenDay)
                 }
+                LinkCard("📝", "Journal", "Your notes and tags, searchable", onOpenJournal)
+                LinkCard("🏋️", "Workouts", "Every workout and activity", onOpenWorkouts)
+                Spacer(Modifier.height(LocalBottomBarClearance.current + 8.dp))
             }
-
-            user?.let { u -> StreakCard(u, all.size, Modifier.staggeredEnter(2)) }
-
-            user?.let { u -> GoalCard(u, week, Modifier.staggeredEnter(3)) }
-
-            GlassCard(Modifier.fillMaxWidth().staggeredEnter(4)) {
-                Column(Modifier.padding(18.dp)) {
-                    Text("MOOD THIS WEEK", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                    Spacer(Modifier.height(14.dp))
-                    WeekMoodStrip(weekCheckIns)
-                }
-            }
-
-            bestDay?.let { best -> BestDayCard(best, Modifier.staggeredEnter(5)) }
-
-            Text(
-                "RECENT CHECK-INS",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
-                modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-            )
-            recent.forEachIndexed { i, ci -> RecentRow(ci, Modifier.staggeredEnter(6 + i)) }
-
-            Spacer(Modifier.height(LocalBottomBarClearance.current + 8.dp))
         }
     }
+}
+
+@Composable
+private fun ColumnScope.WeekInsights(
+    all: List<CheckInEntity>,
+    user: UserEntity?,
+    history: HistoryRepository,
+    today: LocalDate,
+    onOpenDay: (LocalDate) -> Unit,
+) {
+    // Real date windows: the last 7 days vs the 7 before, however many
+    // check-ins they hold. The trend plots the last 14 days, or the last 14
+    // check-ins when the user hasn't checked in lately.
+    val checkIns = remember(all, today) { InsightsMath.window(all, today.minusDays(6), today) }
+    val previous = remember(all, today) { InsightsMath.window(all, today.minusDays(13), today.minusDays(7)) }
+    val trend    = remember(all, today) {
+        InsightsMath.window(all, today.minusDays(13), today).sortedBy { it.date }
+            .takeIf { it.size >= 2 } ?: all.take(14).reversed()
+    }
+    val recent   = remember(all) { all.take(7) }
+    // This calendar week, for the mood strip.
+    val weekCheckIns = remember(all, today) {
+        val start = Weeks.startOf(today)
+        InsightsMath.window(all, start, start.plusDays(6))
+    }
+    val span by remember(today) { history.spanFlow(today.minusDays(Patterns.DAYS - 1), today) }.collectAsState(initial = null)
+    val patterns = remember(span, user) { span?.let { Patterns.find(it, user) }.orEmpty() }
+
+    val week     = InsightsMath.stats(checkIns)
+    val avgScore = week.avgScore ?: 0f
+    val prevAvg  = InsightsMath.stats(previous).avgScore
+    val bestDay  = (checkIns.ifEmpty { recent }).maxByOrNull { it.wellnessScore }
+    fun open(iso: String) { runCatching { LocalDate.parse(iso) }.getOrNull()?.let(onOpenDay) }
+
+    TrendCard(trend, avgScore, prevAvg, week.count, Modifier.staggeredEnter(0))
+
+    // Four across normally; 2 × 2 at large font scales.
+    val stats = listOf(
+        listOf("⭐", "Score", week.avgScore?.roundToInt()?.toString() ?: "—") to Green,
+        listOf("🚶", "Steps", week.avgSteps?.let(::compact) ?: "—") to StepsTint,
+        listOf("💧", "Water", week.avgWater?.let { "%.1f".format(it) } ?: "—") to Sky,
+        listOf("🌙", "Sleep", week.avgSleep?.let { "%.1fh".format(it) } ?: "—") to Lavender
+    )
+    val perRow = if (LocalDensity.current.fontScale > 1.3f) 2 else 4
+    Column(Modifier.staggeredEnter(1), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        stats.chunked(perRow).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { (t, c) -> StatTile(Modifier.weight(1f), t[0], t[1], t[2], c) }
+            }
+        }
+    }
+
+    user?.let { u -> StreakCard(u, all.size, Modifier.staggeredEnter(2)) }
+
+    GlassCard(Modifier.fillMaxWidth().staggeredEnter(3)) {
+        Column(Modifier.padding(18.dp)) {
+            Text("MOOD THIS WEEK", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+            Spacer(Modifier.height(14.dp))
+            WeekMoodStrip(weekCheckIns, today, onOpenDay)
+        }
+    }
+
+    PatternsCard(patterns, Modifier.staggeredEnter(4))
+
+    user?.let { u -> GoalCard(u, week, Modifier.staggeredEnter(5)) }
+
+    bestDay?.let { best -> BestDayCard(best, { open(best.date) }, Modifier.staggeredEnter(6)) }
+
+    Text(
+        "RECENT CHECK-INS",
+        style = MaterialTheme.typography.labelSmall,
+        color = TextMuted,
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+    )
+    recent.forEachIndexed { i, ci -> RecentRow(ci, { open(ci.date) }, Modifier.staggeredEnter(7 + i)) }
 }
 
 private val StepsTint = Color(0xFF5BF5C4)
@@ -218,7 +254,15 @@ private fun TrendCard(points: List<CheckInEntity>, avg: Float, prevAvg: Float?, 
                 }
             }
             Spacer(Modifier.height(14.dp))
-            TrendChart(points, Modifier.fillMaxWidth().height(150.dp))
+            val scores = points.map { it.wellnessScore }
+            LineChart(
+                points = points.map { ChartPoint(friendlyDate(it.date), it.wellnessScore.toFloat()) },
+                description = "Wellness score over ${points.size} check-ins, latest ${scores.lastOrNull() ?: 0}, " +
+                    "lowest ${scores.minOrNull() ?: 0}, highest ${scores.maxOrNull() ?: 0}",
+                modifier = Modifier.fillMaxWidth().height(160.dp),
+                min = ((scores.minOrNull() ?: 0) - 15).coerceAtLeast(0).let { it - it % 10 }.toFloat(),
+                max = 100f
+            )
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(friendlyDate(points.first().date, "MMM d"), style = MaterialTheme.typography.bodySmall)
@@ -235,98 +279,6 @@ private fun TrendCard(points: List<CheckInEntity>, avg: Float, prevAvg: Float?, 
                 )
             }
         }
-    }
-}
-
-/**
- * Smoothed area chart of wellness scores, oldest → newest. Draws itself in
- * left-to-right the first time the tab is on screen; the newest point is
- * ringed and labelled.
- */
-@Composable
-private fun TrendChart(points: List<CheckInEntity>, modifier: Modifier = Modifier) {
-    val reveal by rememberSweep(1f, durationMs = 1500, delayMs = 250)
-    val measurer = rememberTextMeasurer()
-    val labelStyle = MaterialTheme.typography.labelLarge.copy(color = TextPrimary, fontWeight = FontWeight.Bold)
-    val scores = points.map { it.wellnessScore }
-
-    Canvas(
-        modifier.semantics {
-            contentDescription = "Wellness score trend over ${points.size} check-ins, latest ${scores.lastOrNull() ?: 0}"
-        }
-    ) {
-        val w = size.width
-        val h = size.height
-        val top = 26.dp.toPx()
-        val bottom = h - 6.dp.toPx()
-        val lo = ((scores.minOrNull() ?: 0) - 15).coerceAtLeast(0).let { it - it % 10 }.toFloat()
-        val hi = 100f
-        fun y(v: Int) = bottom - ((v - lo) / (hi - lo)).coerceIn(0f, 1f) * (bottom - top)
-
-        val pad = 10.dp.toPx()
-        val n = points.size
-        val xs = if (n == 1) listOf(w / 2f) else List(n) { i -> pad + i * (w - 2 * pad) / (n - 1) }
-        val ys = scores.map { y(it) }
-
-        // Grid
-        val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx()))
-        for (k in 0..3) {
-            val gy = top + (bottom - top) * k / 3f
-            drawLine(Color.White.copy(alpha = 0.07f), Offset(0f, gy), Offset(w, gy), 1.dp.toPx(), pathEffect = dash)
-        }
-
-        val revealX = w * reveal
-        if (n >= 2) {
-            val line = smoothPath(xs, ys)
-            val area = Path().apply {
-                addPath(line)
-                lineTo(xs.last(), bottom)
-                lineTo(xs.first(), bottom)
-                close()
-            }
-            clipRect(right = revealX) {
-                drawPath(
-                    area,
-                    Brush.verticalGradient(listOf(Green.copy(alpha = 0.32f), Green.copy(alpha = 0f)), startY = top, endY = bottom)
-                )
-                drawPath(
-                    line,
-                    Brush.horizontalGradient(listOf(Sky, Green)),
-                    style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-            }
-        }
-
-        xs.forEachIndexed { i, x ->
-            if (x > revealX + 1f) return@forEachIndexed
-            val c = Offset(x, ys[i])
-            if (i == n - 1) {
-                drawCircle(Green.copy(alpha = 0.22f), 12.dp.toPx(), c)
-                drawCircle(Green, 6.dp.toPx(), c)
-                drawCircle(BgDark, 2.5.dp.toPx(), c)
-                val label = measurer.measure(scores[i].toString(), labelStyle)
-                val lx = (x - label.size.width / 2f).coerceIn(0f, w - label.size.width)
-                drawText(label, topLeft = Offset(lx, (c.y - 14.dp.toPx() - label.size.height).coerceAtLeast(0f)))
-            } else {
-                drawCircle(Color.White.copy(alpha = 0.55f), 2.5.dp.toPx(), c)
-            }
-        }
-    }
-}
-
-/** Catmull-Rom through every point, as cubic Béziers. */
-private fun smoothPath(xs: List<Float>, ys: List<Float>): Path = Path().apply {
-    moveTo(xs[0], ys[0])
-    for (i in 0 until xs.size - 1) {
-        val x0 = xs.getOrElse(i - 1) { xs[i] };  val y0 = ys.getOrElse(i - 1) { ys[i] }
-        val x1 = xs[i];                          val y1 = ys[i]
-        val x2 = xs[i + 1];                      val y2 = ys[i + 1]
-        val x3 = xs.getOrElse(i + 2) { x2 };     val y3 = ys.getOrElse(i + 2) { y2 }
-        cubicTo(
-            x1 + (x2 - x0) / 6f, y1 + (y2 - y0) / 6f,
-            x2 - (x3 - x1) / 6f, y2 - (y3 - y1) / 6f,
-            x2, y2
-        )
     }
 }
 
@@ -448,8 +400,8 @@ private fun GoalRow(
 }
 
 @Composable
-private fun BestDayCard(best: CheckInEntity, modifier: Modifier = Modifier) {
-    GlassCard(modifier.fillMaxWidth(), tint = Gold) {
+private fun BestDayCard(best: CheckInEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    GlassCard(modifier.fillMaxWidth(), tint = Gold, onClick = onClick) {
         Row(Modifier.padding(18.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
@@ -464,7 +416,7 @@ private fun BestDayCard(best: CheckInEntity, modifier: Modifier = Modifier) {
                 Text("BEST RECENT DAY", style = MaterialTheme.typography.labelSmall, color = Gold)
                 Text(friendlyDate(best.date, "EEEE, MMM d"), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 Text(
-                    "Wellness score ${best.wellnessScore} · ${moodEmoji(best.moodScore)}",
+                    "Wellness score ${best.wellnessScore} · ${Moods.face(best.moodScore)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMuted
                 )
@@ -474,15 +426,15 @@ private fun BestDayCard(best: CheckInEntity, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun RecentRow(ci: CheckInEntity, modifier: Modifier = Modifier) {
+private fun RecentRow(ci: CheckInEntity, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = scoreColor(ci.wellnessScore)
-    GlassCard(modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+    GlassCard(modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), onClick = onClick) {
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(moodEmoji(ci.moodScore), fontSize = 22.sp)
+            Text(Moods.face(ci.moodScore), fontSize = 22.sp)
             Column(Modifier.weight(1f)) {
                 Text(friendlyDate(ci.date), style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -549,41 +501,40 @@ private fun EmptyInsights(pad: PaddingValues) {
 private fun Modifier.graphicsLayerTranslate(dy: () -> Float): Modifier =
     this.then(Modifier.graphicsLayer { translationY = dy() * density })
 
-private fun moodEmoji(score: Int): String =
-    if (score in MOOD_EMOJIS.indices) MOOD_EMOJIS[score] else "—"
-
 /**
  * This week's strip. Each logged day is a bubble tinted with that mood's
  * colour; empty days are quiet outlines. Today is highlighted so the user
- * can orient themselves on the strip.
+ * can orient themselves on the strip. Tapping a day opens it.
  */
 @Composable
-private fun WeekMoodStrip(weekCheckIns: List<CheckInEntity>) {
-    val today  = DayClock.today()
-    val start  = Weeks.startOf(today)
-    val isoFmt = DateTimeFormatter.ISO_LOCAL_DATE
+private fun WeekMoodStrip(weekCheckIns: List<CheckInEntity>, today: LocalDate, onOpenDay: (LocalDate) -> Unit) {
     val byDate = weekCheckIns.associateBy { it.date }
 
     Row(Modifier.fillMaxWidth()) {
-        for (i in 0..6) {
-            val date     = start.plusDays(i.toLong())
-            val ci       = byDate[date.format(isoFmt)]
+        Weeks.days(today).forEach { date ->
+            val ci       = byDate[DayClock.iso(date)]
             val isToday  = date == today
             val isFuture = date.isAfter(today)
-            val mood     = ci?.moodScore?.takeIf { it in MOOD_COLORS.indices }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            val mood     = ci?.moodScore?.takeIf { it in 0..4 }
+            val tint     = mood?.let { ChartColors.Mood[it] }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .then(if (isFuture) Modifier else Modifier.clickable(role = Role.Button) { onOpenDay(date) })
+                    .clearAndSetSemantics { contentDescription = describeDay(date, ci?.wellnessScore, mood) }
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Box(
                     Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (mood != null) MOOD_COLORS[mood].copy(alpha = 0.2f)
-                            else Color.White.copy(alpha = if (isFuture) 0.02f else 0.04f)
-                        )
+                        .background(tint?.copy(alpha = 0.22f) ?: Color.White.copy(alpha = if (isFuture) 0.02f else 0.04f))
                         .border(
                             1.dp,
                             when {
-                                mood != null -> MOOD_COLORS[mood].copy(alpha = 0.55f)
+                                tint != null -> tint.copy(alpha = 0.7f)
                                 isToday      -> Green.copy(alpha = 0.6f)
                                 else         -> Color.White.copy(alpha = if (isFuture) 0.05f else 0.1f)
                             },
@@ -591,7 +542,7 @@ private fun WeekMoodStrip(weekCheckIns: List<CheckInEntity>) {
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (mood != null) Text(MOOD_EMOJIS[mood], fontSize = 19.sp)
+                    if (mood != null) Text(Moods.face(mood), fontSize = 19.sp)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(

@@ -175,6 +175,8 @@ fun DayNavigator(
     accent: Color,
     onDaysBack: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** Days with something on them, dotted in the calendar. */
+    marked: Set<LocalDate> = emptySet(),
 ) {
     var picking by remember { mutableStateOf(false) }
     val canBack = daysBack < maxDaysBack
@@ -202,6 +204,7 @@ fun DayNavigator(
         max = today,
         accent = accent,
         onPick = { picking = false; onDaysBack(java.time.temporal.ChronoUnit.DAYS.between(it, today).toInt()) },
-        onDismiss = { picking = false }
+        onDismiss = { picking = false },
+        marked = marked
     )
 }

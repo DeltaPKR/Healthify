@@ -70,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -102,6 +103,8 @@ import com.healthify.app.ui.food.dayLabel
 import com.healthify.app.ui.habits.HabitDetailScreen
 import com.healthify.app.ui.habits.HabitListScreen
 import com.healthify.app.ui.habits.HabitsCard
+import com.healthify.app.ui.history.DayDetailScreen
+import com.healthify.app.ui.history.JournalScreen
 import com.healthify.app.ui.insights.InsightsScreen
 import com.healthify.app.ui.logs.WaterSheet
 import com.healthify.app.ui.move.MoveScreen
@@ -174,6 +177,8 @@ object Routes {
     const val WORKOUT_DONE = "workout_done/{sessionId}?fresh={fresh}"
     const val HABITS       = "habits"                          // all habits, in order
     const val HABIT        = "habit/{id}"                      // one habit's history
+    const val DAY          = "day/{date}"                      // everything on one day
+    const val JOURNAL      = "journal"                         // notes and tags
 
     /** savedStateHandle key the library (pick mode) returns its selection under. */
     const val PICKED = "picked_exercises"
@@ -186,6 +191,7 @@ object Routes {
     fun exercise(id: String) = "exercise/${Uri.encode(id)}"
     fun workout(sessionId: Long) = "workout/$sessionId"
     fun habit(id: Long) = "habit/$id"
+    fun day(date: LocalDate) = "day/${DayClock.iso(date)}"
     fun workoutDone(sessionId: Long, fresh: Boolean) = "workout_done/$sessionId?fresh=$fresh"
 }
 
@@ -503,6 +509,34 @@ fun HealthifyNavGraph() {
             }
         }
 
+        composable(Routes.DAY, arguments = listOf(navArgument("date") { type = NavType.StringType })) { entry ->
+            PushedPage {
+                DayDetailScreen(
+                    startDate     = entry.arguments?.getString("date") ?: DayClock.todayIso(),
+                    history       = app.historyRepository,
+                    repo          = repo,
+                    logRepo       = app.logRepository,
+                    habitRepo     = app.habitRepository,
+                    streakRepo    = app.streakRepository,
+                    healthConnect = app.healthConnectManager,
+                    onBack        = { navController.popBackStack() },
+                    onCheckIn     = { day -> navController.navigate(Routes.checkIn(day)) },
+                    onAddFood     = { type, day -> navController.navigate(Routes.foodAdd(type, day)) },
+                    onOpenWorkout = { id -> navController.navigate(Routes.workoutDone(id, fresh = false)) }
+                )
+            }
+        }
+
+        composable(Routes.JOURNAL) {
+            PushedPage {
+                JournalScreen(
+                    history   = app.historyRepository,
+                    onBack    = { navController.popBackStack() },
+                    onOpenDay = { navController.navigate(Routes.day(it)) }
+                )
+            }
+        }
+
         composable(Routes.REMINDERS) {
             PushedPage {
                 NotificationsScreen(
@@ -646,6 +680,7 @@ private fun MainTabs(navController: NavHostController) {
                             onOpenHabit       = { id -> navController.navigate(Routes.habit(id)) },
                             onOpenHabits      = { navController.navigate(Routes.HABITS) },
                             onOpenMove        = { goTo(TAB_MOVE) },
+                            onOpenDay         = { navController.navigate(Routes.day(it)) },
                             onOpenWorkout     = { id -> navController.navigate(Routes.workout(id)) }
                         )
                         TAB_FOOD     -> FoodScreen(
@@ -671,8 +706,13 @@ private fun MainTabs(navController: NavHostController) {
                             onOpenSummary   = { id -> navController.navigate(Routes.workoutDone(id, fresh = false)) }
                         )
                         TAB_INSIGHTS -> InsightsScreen(
-                            repo   = repo,
-                            onBack = { goTo(TAB_HOME) }
+                            repo           = repo,
+                            history        = app.historyRepository,
+                            streakRepo     = app.streakRepository,
+                            onBack         = { goTo(TAB_HOME) },
+                            onOpenDay      = { navController.navigate(Routes.day(it)) },
+                            onOpenJournal  = { navController.navigate(Routes.JOURNAL) },
+                            onOpenWorkouts = { goTo(TAB_MOVE) }
                         )
                     }
                 }
@@ -706,6 +746,7 @@ private fun DashboardPage(
     onOpenHabit: (Long) -> Unit,
     onOpenHabits: () -> Unit,
     onOpenMove: () -> Unit,
+    onOpenDay: (LocalDate) -> Unit,
     onOpenWorkout: (Long) -> Unit
 ) {
     val app = HealthifyApp.instance
@@ -799,6 +840,7 @@ private fun DashboardPage(
         waterSheet              = { date, onDismiss -> WaterSheet(date, app.logRepository, app.repository, onDismiss) },
         onSearchFood            = onSearchFood,
         onOpenMove              = onOpenMove,
+        onOpenDay               = onOpenDay,
         activeWorkout           = activeWorkout,
         onResumeWorkout         = onOpenWorkout,
         showFernIntro           = !fernIntroSeen && hasCheckIns,

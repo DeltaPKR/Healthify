@@ -80,6 +80,12 @@ data class WorkoutSessionEntity(
 /** Per-day minutes, for the Move tab's week bars. */
 data class DayMinutes(val date: String, val minutes: Int)
 
+/** A day's finished activities: how long and how many. */
+data class DayActivity(val date: String, val minutes: Int, val sessions: Int)
+
+/** A day's glasses. */
+data class DayWater(val date: String, val total: Int)
+
 @Dao
 interface WaterLogDao {
     @Query("SELECT COALESCE(SUM(glasses), 0) FROM water_logs WHERE date = :date")
@@ -87,6 +93,9 @@ interface WaterLogDao {
 
     @Query("SELECT COALESCE(SUM(glasses), 0) FROM water_logs WHERE date = :date")
     suspend fun totalForDate(date: String): Int
+
+    @Query("SELECT date, SUM(glasses) AS total FROM water_logs WHERE date >= :from AND date <= :to GROUP BY date")
+    fun totalsByDayFlow(from: String, to: String): Flow<List<DayWater>>
 
     @Query("SELECT * FROM water_logs WHERE date = :date ORDER BY loggedAt DESC, id DESC")
     suspend fun forDateNewestFirst(date: String): List<WaterLogEntity>
@@ -171,6 +180,17 @@ interface WorkoutDao {
            GROUP BY date"""
     )
     fun minutesByDayFlow(from: String, to: String): Flow<List<DayMinutes>>
+
+    @Query(
+        """SELECT date, SUM(durationMin) AS minutes, COUNT(*) AS sessions FROM workout_sessions
+           WHERE date >= :from AND date <= :to AND endedAt IS NOT NULL
+           GROUP BY date"""
+    )
+    fun activityByDayFlow(from: String, to: String): Flow<List<DayActivity>>
+
+    /** Everything finished, newest first. */
+    @Query("SELECT * FROM workout_sessions WHERE endedAt IS NOT NULL ORDER BY date DESC, startedAt DESC, id DESC")
+    fun finishedFlow(): Flow<List<WorkoutSessionEntity>>
 
     @Query("SELECT * FROM workout_sessions WHERE id = :id")
     suspend fun byId(id: Long): WorkoutSessionEntity?

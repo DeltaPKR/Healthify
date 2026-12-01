@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +52,7 @@ import com.healthify.app.streak.StreakStatus
 import com.healthify.app.ui.theme.*
 import com.healthify.app.time.Weeks
 import kotlinx.coroutines.launch
+import com.healthify.app.ui.calendar.spokenDate
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -91,6 +93,7 @@ fun FernCard(
     snap: StreakSnapshot,
     onOpen: () -> Unit,
     onCheckInYesterday: () -> Unit,
+    onOpenDay: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val s = snap.streak
@@ -144,7 +147,7 @@ fun FernCard(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            FernWeek(snap, accent)
+            FernWeek(snap, accent, onOpenDay)
             if (s.graceDay != null) {
                 Spacer(Modifier.height(14.dp))
                 GhostButton(
@@ -176,7 +179,7 @@ private fun Pill(text: String, color: Color) {
  * can still be checked in, today while it's still to do.
  */
 @Composable
-private fun FernWeek(snap: StreakSnapshot, accent: Color) {
+private fun FernWeek(snap: StreakSnapshot, accent: Color, onOpenDay: (LocalDate) -> Unit) {
     val today  = snap.today
     val days   = Weeks.days(today)
     val dates  = snap.checkIns.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }.toSet()
@@ -209,7 +212,24 @@ private fun FernWeek(snap: StreakSnapshot, accent: Color) {
                 val isToday  = d == today
                 val isFuture = d.isAfter(today)
                 val isGrace  = d == snap.streak.graceDay
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                val described = spokenDate(d) + when {
+                    done[i]      -> ", checked in"
+                    d in bridged -> ", covered by a streak freeze"
+                    isFuture     -> ""
+                    isGrace      -> ", can still be checked in"
+                    else         -> ", no check-in"
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .then(
+                            if (isFuture) Modifier
+                            // No ripple: it would be cut to the dot's column.
+                            else Modifier.clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { onOpenDay(d) }
+                        )
+                        .clearAndSetSemantics { contentDescription = described },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Box(Modifier.size(dot), contentAlignment = Alignment.Center) {
                         when {
                             done[i] -> Box(

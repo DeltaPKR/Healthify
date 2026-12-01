@@ -215,15 +215,23 @@ class LogRepository(
     fun minutesByDayFlow(from: String, to: String): Flow<List<DayMinutes>> =
         workoutDao.minutesByDayFlow(from, to)
 
-    /** Logs a finished activity of [minutes] that ended now. */
-    suspend fun logActivity(type: ActivityType, minutes: Int, date: String = DayClock.todayIso()): WorkoutSessionEntity {
-        val end = System.currentTimeMillis()
+    /**
+     * Logs a finished activity of [minutes]. Without a start time it ended
+     * just now, or on a day that has passed began at [ACTIVITY_HOUR].
+     */
+    suspend fun logActivity(
+        type: ActivityType,
+        minutes: Int,
+        date: String = DayClock.todayIso(),
+        startedAt: Long? = null,
+    ): WorkoutSessionEntity {
+        val start = notAhead(startedAt ?: activityStart(minutes, date), minutes)
         return saveWorkout(
             WorkoutSessionEntity(
                 date         = date,
                 activityType = type.key,
-                startedAt    = end - minutes * 60_000L,
-                endedAt      = end,
+                startedAt    = start,
+                endedAt      = start + minutes * 60_000L,
                 durationMin  = minutes,
                 source       = LogSource.QUICK,
                 kcalEstimate = kcalFor(type, minutes)
@@ -231,19 +239,29 @@ class LogRepository(
         )
     }
 
-    /** Edits a logged activity's kind and length, keeping its end time. */
-    suspend fun updateActivity(session: WorkoutSessionEntity, type: ActivityType, minutes: Int) {
+    /** Edits a logged activity; without a new start time it keeps the time it ended. */
+    suspend fun updateActivity(session: WorkoutSessionEntity, type: ActivityType, minutes: Int, startedAt: Long? = null) {
         val end = session.endedAt ?: System.currentTimeMillis()
+        val start = notAhead(startedAt ?: (end - minutes * 60_000L), minutes)
         saveWorkout(
             session.copy(
                 activityType = type.key,
                 durationMin  = minutes,
-                startedAt    = end - minutes * 60_000L,
-                endedAt      = end,
+                startedAt    = start,
+                endedAt      = start + minutes * 60_000L,
                 kcalEstimate = kcalFor(type, minutes)
             )
         )
     }
+
+    /** When an activity of [minutes] logged now for [date] is taken to have started. */
+    fun activityStart(minutes: Int, date: String): Long =
+        if (date == DayClock.todayIso()) DayClock.now().toEpochMilli() - minutes * 60_000L
+        else WellnessDay.instantOn(LocalDate.parse(date), ACTIVITY_HOUR, 0, DayClock.zone()).toEpochMilli()
+
+    /** Nothing ends in the future: Health Connect would refuse it. */
+    private fun notAhead(startedAt: Long, minutes: Int): Long =
+        minOf(startedAt, DayClock.now().toEpochMilli() - minutes * 60_000L)
 
     private suspend fun kcalFor(type: ActivityType, minutes: Int): Float? =
         WorkoutMath.kcal(type.met, userDao.getUserOnce()?.weightKg ?: 0f, minutes)
@@ -277,5 +295,6 @@ class LogRepository(
     private companion object {
         const val USUAL_DAYS = 60L
         const val SLOT_DAYS  = 14L
+        const val ACTIVITY_HOUR = 18
     }
 }

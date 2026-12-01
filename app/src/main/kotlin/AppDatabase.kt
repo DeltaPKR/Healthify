@@ -142,6 +142,9 @@ interface CheckInDao {
     @Query("SELECT * FROM check_ins WHERE date >= :from AND date <= :to ORDER BY date ASC")
     suspend fun getCheckInsInRange(from: String, to: String): List<CheckInEntity>
 
+    @Query("SELECT * FROM check_ins WHERE date >= :from AND date <= :to ORDER BY date ASC")
+    fun rangeFlow(from: String, to: String): Flow<List<CheckInEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(checkIn: CheckInEntity)
 

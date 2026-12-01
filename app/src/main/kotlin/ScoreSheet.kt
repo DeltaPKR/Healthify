@@ -34,13 +34,13 @@ private val RowColors = mapOf(
     "Mood" to Gold, "Food" to Amber, "Day" to Rose
 )
 
-/** Where today's score comes from, part by part, with the next thing to do for each. */
+/** Where a day's score comes from, part by part, with the next thing to do for each. */
 @Composable
-fun ScoreSheet(score: Int, rows: List<ScoreRow>, onDismiss: () -> Unit) {
+fun ScoreSheet(score: Int, rows: List<ScoreRow>, onDismiss: () -> Unit, title: String = "Today's score", note: String? = null) {
     GlassDialog(onDismiss = onDismiss, accent = Green) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("TODAY'S SCORE", style = MaterialTheme.typography.labelSmall, color = Green)
+                Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = Green)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     when {
@@ -58,7 +58,7 @@ fun ScoreSheet(score: Int, rows: List<ScoreRow>, onDismiss: () -> Unit) {
         rows.forEach { PartRow(it) }
         Spacer(Modifier.height(6.dp))
         Text(
-            "It adds up to 100: water, steps, sleep and mood are worth 20 each, food and the day 10.",
+            note ?: "It adds up to 100: water, steps, sleep and mood are worth 20 each, food and the day 10.",
             style = MaterialTheme.typography.bodySmall, color = TextDim
         )
         Spacer(Modifier.height(18.dp))
