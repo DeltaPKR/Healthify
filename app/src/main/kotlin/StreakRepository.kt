@@ -6,6 +6,7 @@ import com.healthify.app.analytics.Analytics
 import com.healthify.app.analytics.Event
 import com.healthify.app.data.db.AppDatabase
 import com.healthify.app.data.db.CheckInEntity
+import com.healthify.app.data.db.ReminderKind
 import com.healthify.app.data.db.UserEntity
 import com.healthify.app.fern.Appearance
 import com.healthify.app.fern.FernInput
@@ -13,6 +14,7 @@ import com.healthify.app.fern.FernModel
 import com.healthify.app.fern.FernProgress
 import com.healthify.app.fern.FernState
 import com.healthify.app.firebase.FirebaseSync
+import com.healthify.app.notifications.NotificationScheduler
 import com.healthify.app.notifications.StreakAlarm
 import com.healthify.app.score.HealthScore
 import com.healthify.app.time.DayClock
@@ -88,8 +90,12 @@ class StreakRepository(
             withContext(NonCancellable) { db.userDao().updateStreak(s.current, s.longest, last) }
             scope.launch { FirebaseSync.pushStreakUpdate(streak = s.current, longest = s.longest) }
         }
-        // Checked in: the evening heads-up, if it's showing, is now stale.
-        if (s.status == StreakStatus.DONE_TODAY) StreakAlarm.dismiss(context)
+        // Checked in: the evening heads-up and the check-in reminder, if
+        // they're showing, are now stale.
+        if (s.status == StreakStatus.DONE_TODAY) {
+            StreakAlarm.dismiss(context)
+            db.reminderDao().findByKind(ReminderKind.CHECKIN)?.let { NotificationScheduler.dismiss(context, it) }
+        }
         logSpentFreezes(s)
         return snap
     }

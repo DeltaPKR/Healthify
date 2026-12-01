@@ -1,6 +1,8 @@
 package com.healthify.app.ui.notifications
 
 import android.content.Context
+import android.net.Uri
+import android.os.PowerManager
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -28,6 +31,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,12 +51,25 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.healthify.app.data.db.ReminderKind
 import com.healthify.app.notifications.StreakAlarm
+import java.time.Instant
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.util.Locale
 import com.healthify.app.data.db.ReminderEntity
 import com.healthify.app.data.repository.AppRepository
 import com.healthify.app.notifications.NotificationScheduler
+import com.healthify.app.notifications.ReminderGroup
+import com.healthify.app.notifications.ReminderPause
+import com.healthify.app.notifications.ReminderTest
+import com.healthify.app.notifications.ReminderTimes
+import com.healthify.app.sound.Sfx
+import com.healthify.app.sound.Sounds
+import com.healthify.app.time.Weeks
+import com.healthify.app.ui.logs.TimeField
+import com.healthify.app.ui.profile.fernSwitchColors
+import com.healthify.app.ui.snack.Snacks
 import com.healthify.app.ui.theme.*
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -102,6 +121,31 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
 
     var showEditor by remember { mutableStateOf(false) }
     var editing    by remember { mutableStateOf<ReminderEntity?>(null) }
+    var pausedUntil by remember { mutableLongStateOf(ReminderPause.until(context)) }
+    var open by rememberSaveable { mutableStateOf<String?>(null) }   // the expanded set of reminders
+
+    fun setEnabled(reminder: ReminderEntity, on: Boolean) = scope.launch {
+        repo.toggleReminder(reminder.id, on)
+        if (on) NotificationScheduler.schedule(context, reminder.copy(enabled = true))
+        else NotificationScheduler.cancel(context, reminder)
+    }
+
+    /** Deletes at once; Undo puts the same rows back and arms them again. */
+    fun delete(reminders: List<ReminderEntity>) {
+        Sounds.play(Sfx.REMOVE)
+        scope.launch {
+            reminders.forEach { NotificationScheduler.cancel(context, it); repo.deleteReminder(it) }
+            Snacks.undo(
+                if (reminders.size == 1) "${reminders.first().label} deleted" else "${reminders.size} reminders deleted",
+                reminders.first().emoji
+            ) {
+                reminders.forEach { r ->
+                    repo.saveReminder(r)
+                    if (r.enabled) NotificationScheduler.schedule(context, r)
+                }
+            }
+        }
+    }
 
     // Re-checked on resume: the user may come back from system settings.
     var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
@@ -161,6 +205,13 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                 }
             }
 
+            PauseCard(
+                until    = pausedUntil,
+                is24h    = is24h,
+                onPause  = { pausedUntil = ReminderPause.pause(context, it) },
+                onResume = { ReminderPause.resume(context); pausedUntil = 0L }
+            )
+
             // ── Category summary ──────────────────────────────────────────
             val cats = reminders.groupBy { it.category }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -219,35 +270,32 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                     style = MaterialTheme.typography.labelSmall, color = TextMuted,
                     modifier = Modifier.padding(start = 4.dp, top = 4.dp))
 
-                reminders.forEach { reminder ->
-                    val isProtected = reminder.kind == ReminderKind.CHECKIN
-                    ReminderCard(
-                        reminder    = reminder,
-                        isProtected = isProtected,
-                        is24h       = is24h,
-                        onToggle = { enabled ->
-                            scope.launch {
-                                repo.toggleReminder(reminder.id, enabled)
-                                if (enabled) {
-                                    NotificationScheduler.schedule(context, reminder.copy(enabled = true))
-                                } else {
-                                    NotificationScheduler.cancel(context, reminder)
-                                }
-                            }
-                        },
-                        onEdit = {
-                            // The check-in row opens too, with its name,
-                            // category and delete locked (lockedIdentity).
-                            editing = reminder
-                            showEditor = true
-                        },
-                        onDelete = {
-                            scope.launch {
-                                NotificationScheduler.cancel(context, reminder)
-                                repo.deleteReminder(reminder)
-                            }
-                        }
+                ReminderGroup.of(reminders).forEach { group ->
+                    val key = group.first.let { "${it.label}|${it.emoji}|${it.category}|${it.repeatDays}" }
+                    if (group.isSet) ReminderSetCard(
+                        group    = group,
+                        is24h    = is24h,
+                        expanded = open == key,
+                        onExpand = { open = if (open == key) null else key },
+                        onToggle = { on -> group.reminders.forEach { setEnabled(it, on) } },
+                        onDelete = { delete(group.reminders) }
                     )
+                    if (!group.isSet || open == key) group.reminders.forEach { reminder ->
+                        ReminderCard(
+                            reminder    = reminder,
+                            isProtected = reminder.kind == ReminderKind.CHECKIN,
+                            is24h       = is24h,
+                            onToggle    = { setEnabled(reminder, it) },
+                            onEdit      = {
+                                // The check-in row opens too, with its name,
+                                // category and delete locked (lockedIdentity).
+                                editing = reminder
+                                showEditor = true
+                            },
+                            onDelete    = { delete(listOf(reminder)) },
+                            modifier    = if (group.isSet) Modifier.padding(start = 20.dp) else Modifier
+                        )
+                    }
                 }
             }
 
@@ -289,6 +337,8 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                 }
             }
 
+            if (notificationsOn) LateRemindersCard(context)
+
             Spacer(Modifier.height(32.dp))
             Spacer(Modifier.height(LocalBottomBarClearance.current))
         }
@@ -301,22 +351,24 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
             lockedIdentity = editing?.kind == ReminderKind.CHECKIN,
             is24h = is24h,
             onDismiss = { showEditor = false },
-            onSave = { result ->
+            onSave = { results ->
                 showEditor = false
+                Sounds.play(Sfx.POP)
+                val before = editing
                 scope.launch {
                     // Cancel any prior alarm (matches by reminder id) before
                     // writing the new state, so an in-flight fire can't race
                     // with the upcoming schedule call.
-                    if (editing != null) {
-                        NotificationScheduler.cancel(context, editing!!)
-                    }
-                    val newId = repo.saveReminder(result).toInt()
-                    val saved = result.copy(id = if (result.id == 0) newId else result.id)
-                    if (saved.enabled) {
-                        NotificationScheduler.schedule(context, saved)
-                    } else {
-                        // Saved as disabled — ensure no stale alarm survives.
-                        NotificationScheduler.cancel(context, saved)
+                    if (before != null) NotificationScheduler.cancel(context, before)
+                    results.forEach { result ->
+                        val newId = repo.saveReminder(result).toInt()
+                        val saved = result.copy(id = if (result.id == 0) newId else result.id)
+                        if (saved.enabled) {
+                            NotificationScheduler.schedule(context, saved)
+                        } else {
+                            // Saved as disabled — ensure no stale alarm survives.
+                            NotificationScheduler.cancel(context, saved)
+                        }
                     }
                 }
             },
@@ -324,10 +376,7 @@ fun NotificationsScreen(repo: AppRepository, context: Context, onBack: () -> Uni
                 {
                     val target = editing!!
                     showEditor = false
-                    scope.launch {
-                        NotificationScheduler.cancel(context, target)
-                        repo.deleteReminder(target)
-                    }
+                    delete(listOf(target))
                 }
             } else null
         )
@@ -345,11 +394,10 @@ private fun ReminderCard(
     is24h: Boolean,
     onToggle: (Boolean) -> Unit,
     onEdit:   () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val catColor = categoryColor(reminder.category)
-
-    var showConfirmDelete by remember { mutableStateOf(false) }
 
     // The check-in row (isProtected): tap edits its time and days, the
     // trash button is replaced by a "CHECK-IN" chip, and the Switch stays
@@ -358,7 +406,7 @@ private fun ReminderCard(
     val daysLabel = daysSummary(reminder.repeatDays.split(",").mapNotNull { it.trim().toIntOrNull() })
 
     GlassCard(
-        modifier = Modifier.fillMaxWidth().then(
+        modifier = modifier.fillMaxWidth().then(
             if (!reminder.enabled) Modifier.alpha(0.55f) else Modifier
         ),
         shape   = RoundedCornerShape(20.dp),
@@ -417,7 +465,7 @@ private fun ReminderCard(
                         .clip(CircleShape)
                         .background(Coral.copy(alpha = 0.12f))
                         .border(1.dp, Coral.copy(alpha = 0.3f), CircleShape)
-                        .clickable(onClickLabel = "Delete reminder") { showConfirmDelete = true },
+                        .clickable(onClickLabel = "Delete reminder", onClick = onDelete),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Default.Delete, "Delete reminder", tint = Coral,
@@ -440,18 +488,142 @@ private fun ReminderCard(
         }
     }
 
-    if (showConfirmDelete) {
-        ConfirmDialog(
-            emoji = reminder.emoji,
-            title = "Delete reminder?",
-            message = "\"${reminder.label}\" will be removed and won't notify you anymore.",
-            confirmLabel = "Delete",
-            onConfirm = {
-                showConfirmDelete = false
-                onDelete()
-            },
-            onDismiss = { showConfirmDelete = false }
-        )
+}
+
+/** Several reminders that are the same thing: one switch, their times, and a tap to open them up. */
+@Composable
+private fun ReminderSetCard(
+    group: ReminderGroup,
+    is24h: Boolean,
+    expanded: Boolean,
+    onExpand: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onDelete: () -> Unit
+) {
+    val first = group.first
+    val color = categoryColor(first.category)
+    GlassCard(
+        Modifier.fillMaxWidth().then(if (!group.anyEnabled) Modifier.alpha(0.55f) else Modifier),
+        shape = RoundedCornerShape(20.dp),
+        tint = color.takeIf { expanded },
+        onClick = onExpand
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            IconOrb(color) { Text(first.emoji, fontSize = 20.sp) }
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(first.label, style = MaterialTheme.typography.titleSmall, color = TextPrimary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.width(6.dp))
+                    Text("× ${group.reminders.size}", style = MaterialTheme.typography.labelMedium, color = color)
+                }
+                Text(
+                    group.reminders.joinToString("  ") { wholeTime(it.hourOfDay, it.minute, is24h) },
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR),
+                    color = color, maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    daysSummary(first.repeatDays.split(",").mapNotNull { it.trim().toIntOrNull() }) +
+                        if (expanded) " · tap to close" else " · tap to change",
+                    style = MaterialTheme.typography.bodySmall, color = TextMuted, maxLines = 1
+                )
+            }
+            if (expanded) Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Coral.copy(alpha = 0.12f))
+                    .border(1.dp, Coral.copy(alpha = 0.3f), CircleShape)
+                    .clickable(onClickLabel = "Delete all of these", onClick = onDelete),
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Default.Delete, "Delete all of these", tint = Coral, modifier = Modifier.size(18.dp)) }
+            Switch(checked = group.anyEnabled, onCheckedChange = onToggle, colors = fernSwitchColors())
+        }
+    }
+}
+
+/** All reminders quiet for a while, or the note that they are. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PauseCard(until: Long, is24h: Boolean, onPause: (ReminderPause.Length) -> Unit, onResume: () -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    if (until > 0L) {
+        val at = Instant.ofEpochMilli(until).atZone(ZoneId.systemDefault())
+        GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), tint = Gold) {
+            Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("⏸️", fontSize = 22.sp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Reminders are paused", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                    Text(
+                        "Until ${at.format(DateTimeFormatter.ofPattern("EEEE", Locale.US))}, ${formatTime(at.hour, at.minute, is24h)}",
+                        style = MaterialTheme.typography.bodySmall, color = TextMuted
+                    )
+                }
+                TextButton(onClick = { choosing = false; onResume() }) { Text("Resume", color = Gold) }
+            }
+        }
+        return
+    }
+    GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), onClick = { choosing = !choosing }) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("⏸️", fontSize = 20.sp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Pause reminders", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                    if (!choosing) Text("On holiday, unwell, or just for today", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                }
+            }
+            AnimatedVisibility(visible = choosing) {
+                FlowRow(
+                    Modifier.padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ReminderPause.Length.entries.forEach { l ->
+                        GlassChip(l.label, selected = false, onClick = { choosing = false; onPause(l) }, color = Gold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Phones that close background apps delay or drop alarms: where to allow them, and a way to check. */
+@Composable
+private fun LateRemindersCard(context: Context) {
+    val restricted = remember {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isIgnoringBatteryOptimizations(context.packageName) == false
+    }
+    Text("LATE OR MISSING?",
+        style = MaterialTheme.typography.labelSmall, color = TextMuted,
+        modifier = Modifier.padding(start = 4.dp, top = 12.dp))
+    GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Text(
+                if (restricted) "Some phones hold reminders back to save battery. If yours come late, let Fernday run " +
+                    "without battery limits, and send a test to check the sound."
+                else "Fernday already runs without battery limits. Send a test to check the sound.",
+                style = MaterialTheme.typography.bodySmall, color = TextMuted
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (restricted) GhostButton("Battery settings", {
+                    val intents = listOf(
+                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    )
+                    intents.firstOrNull { runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
+                }, Modifier.weight(1f), height = 44.dp)
+                GhostButton("Send a test", { ReminderTest.send(context) }, Modifier.weight(1f), height = 44.dp)
+            }
+        }
     }
 }
 
@@ -471,6 +643,10 @@ private fun categoryColor(id: String): Color = when (id) {
 internal fun formatTime(hour: Int, minute: Int, is24h: Boolean): String =
     LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
         .format(DateTimeFormatter.ofPattern(if (is24h) "HH:mm" else "h:mm a", Locale.getDefault()))
+
+/** [formatTime] that never breaks before its AM/PM, for times listed in a row. */
+private fun wholeTime(hour: Int, minute: Int, is24h: Boolean): String =
+    formatTime(hour, minute, is24h).replace(' ', ' ')
 
 /** "Every day" / "Weekdays" / "Weekends", else the day initials (1 = Mon). */
 private fun daysSummary(days: Collection<Int>): String {
@@ -494,10 +670,16 @@ private fun ReminderEditorDialog(
     lockedIdentity: Boolean = false,
     is24h: Boolean = true,
     onDismiss: () -> Unit,
-    onSave: (ReminderEntity) -> Unit,
+    onSave: (List<ReminderEntity>) -> Unit,
     onDelete: (() -> Unit)?
 ) {
     val isEdit = initial != null
+    // A new reminder can be several: from, to, and every so often between.
+    var several by remember { mutableStateOf(false) }
+    var fromMin by remember { mutableIntStateOf(9 * 60) }
+    var toMin   by remember { mutableIntStateOf(17 * 60) }
+    var stepMin by remember { mutableIntStateOf(120) }
+    val times = ReminderTimes.every(fromMin, toMin, stepMin)
     var label  by remember { mutableStateOf(initial?.label ?: "") }
     var emoji  by remember { mutableStateOf(initial?.emoji ?: "💧") }
     var category by remember { mutableStateOf(initial?.category ?: "water") }
@@ -508,7 +690,6 @@ private fun ReminderEditorDialog(
             .split(",").mapNotNull { it.trim().toIntOrNull() }.toSet()
         mutableStateListOf<Int>().also { it.addAll(parsed.ifEmpty { setOf(1,2,3,4,5,6,7) }.sorted()) }
     }
-    var confirmDelete by remember { mutableStateOf(false) }
     // The whole sheet takes the category's colour: corner light, field
     // focus, wheel band, day dots and the Save button.
     val accent by animateColorAsState(categoryColor(category), tween(300), label = "catAccent")
@@ -531,7 +712,7 @@ private fun ReminderEditorDialog(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "${formatTime(hour, minute, is24h)}  ·  ${daysSummary(days)}",
+                    (if (several) "${times.size} a day" else formatTime(hour, minute, is24h)) + "  ·  ${daysSummary(days)}",
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR),
                     color = TextMuted
                 )
@@ -566,7 +747,7 @@ private fun ReminderEditorDialog(
                 onValueChange = { if (it.length <= 40) label = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                placeholder = { Text("e.g. Take vitamin D") },
+                placeholder = { Text("e.g. Take vitamin D", color = TextDim) },
                 shape = RoundedCornerShape(16.dp),
                 colors = glassFieldColors(accent)
             )
@@ -590,14 +771,28 @@ private fun ReminderEditorDialog(
         }
 
         Spacer(Modifier.height(18.dp))
-        FieldLabel("Time")
-        TimeStepper(
-            hour = hour,
-            minute = minute,
-            accent = accent,
-            onHourChange = { hour = it },
-            onMinuteChange = { minute = it }
-        )
+        if (!isEdit) {
+            FieldLabel("How often")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassChip("Once a day", selected = !several, onClick = { several = false }, color = accent)
+                GlassChip("Several times", selected = several, onClick = { several = true }, color = accent)
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+        if (several) SeveralTimes(
+            fromMin, toMin, stepMin, times, accent, is24h,
+            onFrom = { fromMin = it }, onTo = { toMin = it }, onStep = { stepMin = it }
+        ) else {
+            FieldLabel("Time")
+            TimeStepper(
+                hour = hour,
+                minute = minute,
+                accent = accent,
+                onHourChange = { hour = it },
+                onMinuteChange = { minute = it },
+                is24h = is24h
+            )
+        }
 
         Spacer(Modifier.height(18.dp))
         FieldLabel("Repeats")
@@ -612,15 +807,15 @@ private fun ReminderEditorDialog(
         }
 
         Spacer(Modifier.height(24.dp))
-        // Delete (only when editing) — full-width, with confirm
+        // Delete (only when editing) — full-width; can be undone.
         if (isEdit && onDelete != null) {
-            GhostButton("Delete reminder", { confirmDelete = true }, color = Coral)
+            GhostButton("Delete reminder", onDelete, color = Coral)
             Spacer(Modifier.height(10.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GhostButton("Cancel", onDismiss, Modifier.weight(1f))
             GlowButton(
-                text = if (isEdit) "Save" else "Add",
+                text = if (isEdit) "Save" else if (several) "Add ${times.size}" else "Add",
                 onClick = {
                     val result = (initial ?: ReminderEntity()).copy(
                         label      = label.trim().ifBlank { "Reminder" },
@@ -631,7 +826,7 @@ private fun ReminderEditorDialog(
                         enabled    = initial?.enabled ?: true,
                         repeatDays = days.sorted().joinToString(",")
                     )
-                    onSave(result)
+                    onSave(if (several) ReminderTimes.expand(result, times) else listOf(result))
                 },
                 modifier = Modifier.weight(1f),
                 accent = accent,
@@ -641,19 +836,33 @@ private fun ReminderEditorDialog(
         }
     }
 
-    if (confirmDelete && onDelete != null) {
-        ConfirmDialog(
-            emoji = "🗑️",
-            title = "Delete reminder?",
-            message = "\"${label.ifBlank { initial?.label ?: "Reminder" }}\" will be removed and won't notify you anymore.",
-            confirmLabel = "Delete",
-            onConfirm = {
-                confirmDelete = false
-                onDelete()
-            },
-            onDismiss = { confirmDelete = false }
-        )
+}
+
+/** From, to, and how often between them, with the times that makes. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeveralTimes(
+    fromMin: Int, toMin: Int, stepMin: Int, times: List<Int>, accent: Color, is24h: Boolean,
+    onFrom: (Int) -> Unit, onTo: (Int) -> Unit, onStep: (Int) -> Unit,
+) {
+    TimeField("From", fromMin / 60, fromMin % 60, accent) { h, m -> onFrom(h * 60 + m) }
+    Spacer(Modifier.height(8.dp))
+    TimeField("Until", toMin / 60, toMin % 60, accent) { h, m -> onTo(h * 60 + m) }
+    Spacer(Modifier.height(12.dp))
+    FieldLabel("Every")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ReminderTimes.STEPS.forEach { s ->
+            GlassChip(ReminderTimes.stepLabel(s), selected = stepMin == s, onClick = { onStep(s) }, color = accent)
+        }
     }
+    Spacer(Modifier.height(10.dp))
+    Text(
+        times.joinToString("  ") { wholeTime(it / 60, it % 60, is24h) },
+        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR), color = accent
+    )
+    if (times.size == ReminderTimes.MAX) Text(
+        "Twelve a day at most.", style = MaterialTheme.typography.bodySmall, color = TextMuted
+    )
 }
 
 // ── Category chips (explicit type picker) ────────────────────────────────────
@@ -678,15 +887,15 @@ private fun CategoryChips(selected: String, onSelect: (String) -> Unit) {
     }
 }
 
-// ── Day-of-week dots (Mon..Sun = 1..7, ISO) ──────────────────────────────────
+// ── Day-of-week dots (ISO days 1..7, in the region's order) ──────────────────
 @Composable
-private fun DayChips(selected: List<Int>, accent: Color, onToggle: (Int) -> Unit) {
+internal fun DayChips(selected: Collection<Int>, accent: Color, onToggle: (Int) -> Unit) {
     val haptics = rememberHaptics()
-    val labels = listOf("M", "T", "W", "T", "F", "S", "S")
     val ink = Color(0xFF06121C)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-        labels.forEachIndexed { idx, lbl ->
-            val day = idx + 1
+        Weeks.order().forEach { weekday ->
+            val day = weekday.value
+            val lbl = weekday.getDisplayName(TextStyle.NARROW, Locale.US)
             val sel = day in selected
             val scale by animateFloatAsState(if (sel) 1f else 0.92f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "day$day")
             Box(
@@ -700,7 +909,11 @@ private fun DayChips(selected: List<Int>, accent: Color, onToggle: (Int) -> Unit
                         else Brush.verticalGradient(listOf(GlassFillTop, GlassFillBottom))
                     )
                     .border(1.dp, if (sel) Color.White.copy(alpha = 0.18f) else GlassBorderTop, CircleShape)
-                    .clickable(role = androidx.compose.ui.semantics.Role.Checkbox) { haptics.tick(); onToggle(day) },
+                    .clickable(role = androidx.compose.ui.semantics.Role.Checkbox) { haptics.tick(); onToggle(day) }
+                    .semantics {
+                        contentDescription = weekday.getDisplayName(TextStyle.FULL, Locale.US)
+                        this.selected = sel
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text(

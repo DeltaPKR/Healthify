@@ -75,7 +75,7 @@ object StreakAlarm {
         val snap = app.streakRepository.refreshCache()
         val s = snap.streak
         val atStake = s.alive && s.status != StreakStatus.DONE_TODAY && s.current >= 2
-        if (!force && (!atStake || !enabled(context))) return
+        if (!force && (!atStake || !enabled(context) || ReminderPause.paused(context))) return
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         post(context, snap)
     }

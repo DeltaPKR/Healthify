@@ -35,6 +35,8 @@ class LogRepository(
     private val syncScope: CoroutineScope,
     /** Copies finished activities to Health Connect when that's turned on. */
     private val healthSync: WorkoutHealthSync? = null,
+    /** Called after a day's water changed, with its new total. */
+    private val onWater: (date: String, total: Int) -> Unit = { _, _ -> },
 ) {
     private val waterDao   = db.waterLogDao()
     private val mealDao    = db.mealDao()
@@ -74,6 +76,7 @@ class LogRepository(
             val total = waterDao.totalForDate(date)
             total to mirrorIntoCheckIn(date, total)
         }
+        onWater(date, total)
         syncScope.launch { FirebaseSync.syncWaterDay(date, total) }
         checkIn?.let { syncScope.launch { FirebaseSync.syncCheckIn(it) } }
         return total

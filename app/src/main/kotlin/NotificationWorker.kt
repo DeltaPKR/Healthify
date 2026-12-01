@@ -11,6 +11,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.healthify.app.HealthifyApp
 import com.healthify.app.R
 import com.healthify.app.data.db.ReminderEntity
@@ -123,6 +124,12 @@ object NotificationScheduler {
 
     const val ACTION_FIRE = "com.healthify.app.action.REMINDER_FIRE"
     const val EXTRA_REMINDER_ID = "reminder_id"
+    /** A one-off repeat of a snoozed reminder; the daily alarm is untouched. */
+    const val EXTRA_SNOOZED = "snoozed"
+
+    /** Water reminders share one notification, so ignored ones don't pile up. */
+    const val WATER_NOTIF_ID = 9_000
+    private const val REQ_SNOOZED_BASE = 60_000
 
     /**
      * Schedule the next single fire for this reminder using AlarmManager.
@@ -140,35 +147,54 @@ object NotificationScheduler {
         val pi = buildPendingIntent(context, reminder.id)
             ?: return
 
+        setExact(am, target.timeInMillis, pi)
+    }
+
+    /** Exact when the system allows it, close to it otherwise. */
+    internal fun setExact(am: AlarmManager, atMillis: Long, pi: PendingIntent) {
         val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
         try {
             if (canExact) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pi)
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pi)
             } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pi)
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pi)
             }
         } catch (se: SecurityException) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pi)
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pi)
         }
     }
 
-    fun cancel(context: Context, reminder: ReminderEntity) = cancel(context, reminder.id)
-
-    fun cancel(context: Context, reminderId: Int) {
-        if (reminderId == 0) return
+    /** Fires this reminder once more in [minutes], besides its usual times. */
+    fun snooze(context: Context, reminderId: Int, minutes: Int) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pi = buildPendingIntent(
-            context,
-            reminderId,
-            flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-        )
-        if (pi != null) {
+        val pi = snoozedIntent(context, reminderId, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+        setExact(am, System.currentTimeMillis() + minutes * 60_000L, pi)
+    }
+
+    fun cancel(context: Context, reminder: ReminderEntity) {
+        if (reminder.id == 0) return
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        listOfNotNull(
+            buildPendingIntent(context, reminder.id, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE),
+            snoozedIntent(context, reminder.id, PendingIntent.FLAG_NO_CREATE)
+        ).forEach { pi ->
             am.cancel(pi)
             pi.cancel()
         }
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.cancel(reminderId)
+        dismiss(context, reminder)
     }
+
+    /** The notification a reminder posts under. */
+    fun notifId(reminder: ReminderEntity): Int = if (isWater(reminder)) WATER_NOTIF_ID else reminder.id
+
+    fun isWater(reminder: ReminderEntity): Boolean = reminder.category == "water" && reminder.kind.isEmpty()
+
+    /** Takes a reminder's notification off the shade, e.g. once its thing is done. */
+    fun dismiss(context: Context, reminder: ReminderEntity) =
+        NotificationManagerCompat.from(context).cancel(notifId(reminder))
+
+    /** The day's water goal is met: nothing left to remind about. */
+    fun dismissWater(context: Context) = NotificationManagerCompat.from(context).cancel(WATER_NOTIF_ID)
 
     // ── helpers ──────────────────────────────────────────────────────────────
 
@@ -193,30 +219,33 @@ object NotificationScheduler {
     fun channelFor(isCheckInReminder: Boolean): String =
         if (isCheckInReminder) NotificationChannels.CHECK_IN else NotificationChannels.REMINDERS
 
+    /** What it's about, readable at a glance: the reminder's own name. */
+    fun title(reminder: ReminderEntity): String = "${reminder.emoji} ${reminder.label}".trim()
+
     /**
-     * Returns the body text for a reminder notification.
-     *
-     * The check-in copy ("How's your day going? …") is reserved for the
-     * seeded Daily Check-in reminder identified by [isCheckInReminder]
-     * — NOT for every wellness-category reminder. Before this change
-     * the default 22:00 "Wind Down" reminder fired with the check-in
-     * body text because it shared category="wellness" with the
-     * check-in nudge. Wellness (and general) reminders now fall back
-     * to the user's own label, which matches the body the user
-     * configured in the editor.
+     * The line under the title. The check-in copy belongs to the check-in
+     * reminder alone (reminders.kind), not to every wellness reminder: the
+     * default 22:00 "Wind Down" once carried it too.
      */
-    fun getNotifText(reminder: ReminderEntity, isCheckInReminder: Boolean): String {
-        if (isCheckInReminder) {
-            return "How was your day? A 1-minute check-in grows your fern 🌿"
-        }
-        // Water reminders build their own text with today's progress
-        // (ReminderReceiver), so "water" isn't handled here.
-        return when (reminder.category) {
-            "movement" -> "Get moving! A short walk can boost your mood and energy 🏃"
-            "meds"     -> "Medication reminder: time for ${reminder.label} 💊"
-            else       -> reminder.label
-        }
+    fun text(reminder: ReminderEntity): String = when {
+        reminder.kind == ReminderKind.CHECKIN -> "How was your day? A 1-minute check-in grows your fern 🌿"
+        // Water reminders build their own line with today's progress.
+        reminder.category == "movement" -> "Even ten minutes counts."
+        reminder.category == "meds"     -> "It's time."
+        reminder.category == "wellness" -> "A moment for yourself."
+        else                            -> "You asked to be reminded."
     }
+
+    private fun snoozedIntent(context: Context, reminderId: Int, flag: Int): PendingIntent? =
+        PendingIntent.getBroadcast(
+            context, REQ_SNOOZED_BASE + reminderId,
+            Intent(context, ReminderReceiver::class.java).apply {
+                action = ACTION_FIRE
+                putExtra(EXTRA_REMINDER_ID, reminderId)
+                putExtra(EXTRA_SNOOZED, true)
+            },
+            flag or PendingIntent.FLAG_IMMUTABLE
+        )
 
     private fun buildPendingIntent(
         context: Context,
@@ -266,6 +295,7 @@ class ReminderReceiver : BroadcastReceiver() {
         if (intent.action != NotificationScheduler.ACTION_FIRE) return
         val reminderId = intent.getIntExtra(NotificationScheduler.EXTRA_REMINDER_ID, -1)
         if (reminderId <= 0) return
+        val snoozed = intent.getBooleanExtra(NotificationScheduler.EXTRA_SNOOZED, false)
 
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
@@ -282,11 +312,12 @@ class ReminderReceiver : BroadcastReceiver() {
                 val isCheckInReminder = reminder.kind == ReminderKind.CHECKIN
                 // Water reminders know today's progress: they show it, offer
                 // "+1 glass", and stay quiet once the goal is met.
-                val water = if (!isCheckInReminder && reminder.category == "water") {
+                val water = if (NotificationScheduler.isWater(reminder)) {
                     val goal = (app.repository.getUserOnce()?.waterGoalGlasses ?: 8).coerceAtLeast(1)
                     WaterProgress(app.logRepository.waterTotal(), goal)
                 } else null
                 val shouldFire = when {
+                    ReminderPause.paused(context) -> false
                     isCheckInReminder -> !app.repository.hasCheckIn(DayClock.today())
                     water != null     -> water.glasses < water.goal
                     else              -> true
@@ -296,8 +327,9 @@ class ReminderReceiver : BroadcastReceiver() {
                     postReminderNotification(context, reminder, isCheckInReminder, water)
                 }
 
-                // Always queue the next occurrence so the daily cycle keeps running.
-                NotificationScheduler.schedule(context, reminder)
+                // Always queue the next occurrence so the daily cycle keeps
+                // running. A snoozed repeat isn't part of that cycle.
+                if (!snoozed) NotificationScheduler.schedule(context, reminder)
             } finally {
                 pendingResult.finish()
             }
@@ -321,25 +353,31 @@ class ReminderReceiver : BroadcastReceiver() {
         // Tapping lands where the reminder is about (check-in, Move, Home),
         // reusing the running app so an open workout survives.
         val pi = DeepLinks.pendingIntent(context, NotificationScheduler.destinationFor(reminder))
-        val text = if (water != null)
-            "Time to hydrate! ${water.glasses} of ${water.goal} glasses so far 💧"
-        else NotificationScheduler.getNotifText(reminder, isCheckInReminder)
+        val id = NotificationScheduler.notifId(reminder)
+        val text = if (water != null) "${water.glasses} of ${water.goal} glasses so far"
+                   else NotificationScheduler.text(reminder)
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(if (water != null) R.drawable.ic_stat_water else R.drawable.ic_stat_healthify)
-            .setContentTitle("${reminder.emoji} Fernday")
+            .setContentTitle(NotificationScheduler.title(reminder))
             .setContentText(text)
             .setAutoCancel(true)
             .setContentIntent(pi)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .apply {
                 if (water != null) addAction(
                     R.drawable.ic_stat_water, "+1 glass",
-                    QuickLogReceiver.pendingIntent(context, reminder.id)
+                    QuickLogReceiver.pendingIntent(context, id)
+                )
+                if (isCheckInReminder) addAction(0, "Check in", pi)
+                addAction(
+                    0, "Snooze ${ReminderTimes.stepLabel(ReminderActionReceiver.snoozeMinutes(reminder))}",
+                    ReminderActionReceiver.snoozeIntent(context, reminder.id)
                 )
             }
             .build()
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(reminder.id, notification)
+        nm.notify(id, notification)
     }
 }
 

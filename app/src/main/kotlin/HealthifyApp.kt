@@ -26,6 +26,7 @@ import com.healthify.app.streak.StreakRepository
 import com.healthify.app.score.HealthScore
 import com.healthify.app.sound.SfxKind
 import com.healthify.app.sound.Sounds
+import com.healthify.app.time.DayClock
 import com.healthify.app.units.UnitsReview
 import com.healthify.app.workout.WorkoutRepository
 import kotlinx.coroutines.CoroutineScope
@@ -58,7 +59,15 @@ class HealthifyApp : Application() {
         )
     }
 
-    val logRepository by lazy { LogRepository(database, appScope, workoutHealthSync) }
+    val logRepository by lazy { LogRepository(database, appScope, workoutHealthSync, ::onWaterChanged) }
+
+    /** Water was logged somewhere: the goal may be met, so a reminder about it may be stale. */
+    private fun onWaterChanged(date: String, total: Int) {
+        appScope.launch {
+            val goal = (repository.getUserOnce()?.waterGoalGlasses ?: 8).coerceAtLeast(1)
+            if (date == DayClock.todayIso() && total >= goal) NotificationScheduler.dismissWater(this@HealthifyApp)
+        }
+    }
 
     val foodRepository by lazy {
         FoodRepository(

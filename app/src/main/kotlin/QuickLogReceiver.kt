@@ -51,8 +51,12 @@ class QuickLogReceiver : BroadcastReceiver() {
             .setContentIntent(open)
             .setTimeoutAfter(CONFIRMATION_TIMEOUT_MS)
             .build()
+        // The reminder goes and the confirmation comes under its own id: the
+        // goal being met also clears the reminder, a moment later, and would
+        // take a confirmation that shared its id with it.
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(notifId, notification)
+        nm.cancel(notifId)
+        nm.notify(CONFIRM_NOTIF_ID, notification)
     }
 
     companion object {
@@ -62,15 +66,16 @@ class QuickLogReceiver : BroadcastReceiver() {
         // Request codes for the action's PendingIntent, kept clear of the
         // reminder ids that ReminderReceiver's own PendingIntents use.
         private const val REQ_LOG_WATER_BASE = 50_000
+        private const val CONFIRM_NOTIF_ID = 9_001
         private const val CONFIRMATION_TIMEOUT_MS = 5_000L
 
-        fun pendingIntent(context: Context, reminderId: Int): PendingIntent =
+        fun pendingIntent(context: Context, notifId: Int): PendingIntent =
             PendingIntent.getBroadcast(
                 context,
-                REQ_LOG_WATER_BASE + reminderId,
+                REQ_LOG_WATER_BASE + notifId,
                 Intent(context, QuickLogReceiver::class.java).apply {
                     action = ACTION_LOG_WATER
-                    putExtra(EXTRA_NOTIF_ID, reminderId)
+                    putExtra(EXTRA_NOTIF_ID, notifId)
                 },
                 // IMMUTABLE is required for PendingIntents on API 31+.
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
