@@ -264,7 +264,7 @@ object FirebaseSync {
                 "source"       to w.source,
                 "updatedAt"    to w.updatedAt,
                 "routineRef"   to w.routineRef,
-                "notes"        to w.notes,
+
                 "kcalEstimate" to w.kcalEstimate
             )
             if (sets != null) data["sets"] = sets.map { s ->

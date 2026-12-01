@@ -288,4 +288,38 @@ object WorkoutPlan {
     }
 
     fun nextKey(items: List<PlanItem>): Int = (items.maxOfOrNull { it.key } ?: -1) + 1
+
+    /** [key]'s exercise [by] places later (or earlier); unchanged when that leaves the list. */
+    fun move(items: List<PlanItem>, key: Int, by: Int): List<PlanItem> {
+        val i = items.indexOfFirst { it.key == key }
+        val j = i + by
+        if (i < 0 || j !in items.indices) return items
+        return items.toMutableList().apply { add(j, removeAt(i)) }
+    }
+
+    /**
+     * Swaps [key]'s exercise for another. The targets stay when it's done
+     * the same way (counted or timed). Sets already [logged] belong to the
+     * old exercise: it keeps them, and the new one takes over the rest.
+     */
+    fun replace(items: List<PlanItem>, key: Int, exerciseId: String, tracking: Tracking, logged: Int): List<PlanItem> {
+        val i = items.indexOfFirst { it.key == key }
+        val old = items.getOrNull(i) ?: return items
+        if (old.exerciseId == exerciseId) return items
+        val new = if (old.timed == (tracking == Tracking.TIME)) old.copy(exerciseId = exerciseId, note = "")
+            else PlanItem.defaultFor(key, exerciseId, tracking).copy(sets = old.sets, restSec = old.restSec)
+        return items.toMutableList().apply {
+            if (logged == 0) set(i, new)
+            else {
+                set(i, old.copy(sets = logged))
+                add(i + 1, new.copy(key = nextKey(items), sets = (old.sets - logged).coerceAtLeast(1)))
+            }
+        }
+    }
+
+    /** What comes after set [index] of [item]: its next set, or the next exercise. Null at the end. */
+    fun upNext(items: List<PlanItem>, item: PlanItem, index: Int, name: (String) -> String): String? {
+        if (index < item.sets - 1) return "${name(item.exerciseId)}, set ${index + 2} of ${item.sets}"
+        return items.getOrNull(items.indexOfFirst { it.key == item.key } + 1)?.let { name(it.exerciseId) }
+    }
 }

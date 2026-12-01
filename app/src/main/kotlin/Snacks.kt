@@ -65,13 +65,15 @@ object Snacks {
         _current.value = Snack(++nextId, text, emoji, action, onAction)
     }
 
-    fun undo(text: String, emoji: String? = null, onUndo: suspend () -> Unit) = show(text, emoji, "Undo", onUndo)
+    private const val UNDO = "Undo"
+
+    fun undo(text: String, emoji: String? = null, onUndo: suspend () -> Unit) = show(text, emoji, UNDO, onUndo)
 
     fun dismiss(snack: Snack) = _current.update { if (it?.id == snack.id) null else it }
 
     fun act(snack: Snack) {
         dismiss(snack)
-        Sounds.play(Sfx.REMOVE)
+        if (snack.action == UNDO) Sounds.play(Sfx.REMOVE)
         snack.onAction?.let { HealthifyApp.instance.appScope.launch { it() } }
     }
 }

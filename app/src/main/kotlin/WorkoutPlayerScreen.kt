@@ -6,12 +6,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,7 +57,7 @@ import kotlinx.coroutines.launch
 private val Accent = Green
 
 /** Sounds and haptics the player asks the screen to play. */
-enum class Cue { COUNT, GO, DONE, REST_OVER }
+enum class Cue { COUNT, GO, DONE }
 
 /** What the user has typed into a set row that isn't logged yet. */
 data class Draft(val weight: String = "", val reps: String = "", val warmup: Boolean = false)
@@ -63,13 +65,13 @@ data class Draft(val weight: String = "", val reps: String = "", val warmup: Boo
 /** A timed set: a 3-2-1 countdown, then it runs to [targetSec] (or until stopped). */
 data class TimedSet(val slot: Int, val setIndex: Int, val startAt: Long, val targetSec: Int)
 
-data class Rest(val endAt: Long, val totalSec: Int)
 
 /**
  * The workout player. The session row exists from the moment the workout
  * starts and every set is saved when ticked, so a killed app loses nothing
- * but a running timer. Timers use elapsedRealtime, so they keep time while
- * the app is in the background; no foreground service is involved.
+ * but a running timed set. Timers use elapsedRealtime, so they keep time
+ * while the app is in the background; no foreground service is involved.
+ * The rest timer is [RestTimer]'s, which outlives this screen.
  */
 class WorkoutViewModel(private val repo: WorkoutRepository, val sessionId: Long) : ViewModel() {
 
@@ -92,8 +94,7 @@ class WorkoutViewModel(private val repo: WorkoutRepository, val sessionId: Long)
     var gone by mutableStateOf(false)
         private set
 
-    var rest by mutableStateOf<Rest?>(null)
-        private set
+    val rest: Rest? get() = RestTimer.state?.takeIf { it.sessionId == sessionId }
     var timed by mutableStateOf<TimedSet?>(null)
         private set
     var now by mutableLongStateOf(SystemClock.elapsedRealtime())
@@ -147,9 +148,6 @@ class WorkoutViewModel(private val repo: WorkoutRepository, val sessionId: Long)
                     completeTimed(t, t.targetSec)
                 }
             }
-        }
-        rest?.let { r ->
-            if (now >= r.endAt) { rest = null; cues.tryEmit(Cue.REST_OVER) }
         }
     }
 
@@ -208,7 +206,7 @@ class WorkoutViewModel(private val repo: WorkoutRepository, val sessionId: Long)
 
     // ── Timers ───────────────────────────────────────────────────────────────
     fun startTimed(item: PlanItem, index: Int) {
-        rest = null
+        RestTimer.stop()
         lastCount = -1
         timed = TimedSet(item.key, index, SystemClock.elapsedRealtime() + COUNTDOWN_MS, item.sec ?: 30)
     }
@@ -227,19 +225,15 @@ class WorkoutViewModel(private val repo: WorkoutRepository, val sessionId: Long)
     }
 
     private fun startRest(item: PlanItem, index: Int) {
-        val isLastSetOfWorkout = item.key == items.lastOrNull()?.key && index >= item.sets - 1
-        if (item.restSec > 0 && !isLastSetOfWorkout) {
-            rest = Rest(SystemClock.elapsedRealtime() + item.restSec * 1000L, item.restSec)
-        }
+        val plan = items.firstOrNull { it.key == item.key } ?: item
+        // Nothing to rest for after the workout's last set.
+        val next = WorkoutPlan.upNext(items, plan, index) { exercises[it]?.name ?: "Next exercise" } ?: return
+        if (plan.restSec > 0) RestTimer.start(sessionId, plan.restSec, next)
     }
 
-    fun adjustRest(bySec: Int) {
-        val r = rest ?: return
-        val end = r.endAt + bySec * 1000L
-        rest = if (end <= SystemClock.elapsedRealtime()) null else r.copy(endAt = end, totalSec = (r.totalSec + bySec).coerceAtLeast(1))
-    }
+    fun adjustRest(bySec: Int) = RestTimer.adjust(bySec)
 
-    fun skipRest() { rest = null }
+    fun skipRest() = RestTimer.stop()
 
     // ── Plan ─────────────────────────────────────────────────────────────────
     private fun updatePlan(newItems: List<PlanItem>) {
@@ -264,7 +258,30 @@ class WorkoutViewModel(private val repo: WorkoutRepository, val sessionId: Long)
         repo.removeItem(sessionId, items + item, item.key)
     }
 
-    fun addExercises(ids: List<String>) = viewModelScope.launch {
+    fun move(item: PlanItem, by: Int) = updatePlan(WorkoutPlan.move(items, item.key, by))
+
+    fun setRest(item: PlanItem, sec: Int) = updatePlan(items.map { if (it.key == item.key) it.copy(restSec = sec) else it })
+
+    /** The exercise the library was opened to swap, until it answers. */
+    var replacing: Int? = null
+
+    /** What was picked in the library: swaps one exercise, or adds to the end. */
+    fun onPicked(ids: List<String>) {
+        val key = replacing
+        replacing = null
+        val item = items.firstOrNull { it.key == key }
+        if (item != null && ids.size == 1) replace(item, ids.single()) else addExercises(ids)
+    }
+
+    private fun replace(item: PlanItem, id: String) = viewModelScope.launch {
+        exercises = repo.exerciseMap()
+        if (timed?.slot == item.key) timed = null
+        drafts.keys.filter { it.startsWith("${item.key}:") }.forEach { drafts.remove(it) }
+        updatePlan(WorkoutPlan.replace(items, item.key, id, exercises[id]?.tracking ?: Tracking.REPS, setsFor(item.key).size))
+        loadHistory(listOf(id))
+    }
+
+    private fun addExercises(ids: List<String>) = viewModelScope.launch {
         exercises = repo.exerciseMap()
         var next = items
         ids.forEach { id ->
@@ -290,8 +307,15 @@ class WorkoutViewModel(private val repo: WorkoutRepository, val sessionId: Long)
 
     val plannedSets: Int get() = items.sumOf { it.sets }
 
-    suspend fun finish(): Boolean = repo.finish(sessionId) != null
-    suspend fun discard() = repo.discard(sessionId)
+    suspend fun finish(): Boolean {
+        RestTimer.stopFor(sessionId)
+        return repo.finish(sessionId) != null
+    }
+
+    suspend fun discard() {
+        RestTimer.stopFor(sessionId)
+        repo.discard(sessionId)
+    }
 
     class Factory(private val repo: WorkoutRepository, private val sessionId: Long) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -303,12 +327,14 @@ class WorkoutViewModel(private val repo: WorkoutRepository, val sessionId: Long)
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WorkoutPlayerScreen(
     vm: WorkoutViewModel,
     unit: UnitSystem,
     onLeave: () -> Unit,
-    onAddExercises: () -> Unit,
+    /** Opens the library; with true, to swap one exercise for another. */
+    onPickExercises: (replace: Boolean) -> Unit,
     onFinished: (Long) -> Unit,
 ) {
     val session by vm.session.collectAsState()
@@ -319,6 +345,8 @@ fun WorkoutPlayerScreen(
     var discardAsk by remember { mutableStateOf(false) }
     var instructionsFor by remember { mutableStateOf<Exercise?>(null) }
     var removeAsk by remember { mutableStateOf<PlanItem?>(null) }
+    var restFor by remember { mutableStateOf<PlanItem?>(null) }
+    val listState = rememberLazyListState()
 
     KeepScreenOn()
     CuePlayer(vm, haptics)
@@ -353,6 +381,7 @@ fun WorkoutPlayerScreen(
         if (!vm.loaded) return@Scaffold
         LazyColumn(
             Modifier.fillMaxSize().padding(pad),
+            state = listState,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -362,6 +391,7 @@ fun WorkoutPlayerScreen(
             }
             items(vm.items, key = { it.key }) { item ->
                 ExerciseBlock(
+                    modifier = Modifier.animateItemPlacement(),
                     vm = vm,
                     item = item,
                     logged = sets.filter { it.slot == item.key },
@@ -370,9 +400,17 @@ fun WorkoutPlayerScreen(
                     onTick = { haptics.confirm(); Sounds.play(Sfx.POP) },
                     onInstructions = { vm.exercises[item.exerciseId]?.let { instructionsFor = it } },
                     onRemove = { if (sets.any { it.slot == item.key }) removeAsk = item else vm.removeExercise(item) },
+                    onMove = { by ->
+                        vm.move(item, by)
+                        // The list holds on to what was on top; follow the one that moved.
+                        val at = vm.items.indexOfFirst { it.key == item.key }
+                        scope.launch { listState.animateScrollToItem(at) }
+                    },
+                    onReplace = { vm.replacing = item.key; onPickExercises(true) },
+                    onRest = { restFor = item },
                 )
             }
-            item { GhostButton("+ Add exercise", onAddExercises, color = Accent) }
+            item { GhostButton("+ Add exercise", { vm.replacing = null; onPickExercises(false) }, color = Accent) }
             item { GhostButton("Discard workout", { discardAsk = true }, color = Coral) }
         }
     }
@@ -417,6 +455,33 @@ fun WorkoutPlayerScreen(
         )
     }
     instructionsFor?.let { InstructionsDialog(it) { instructionsFor = null } }
+    restFor?.let { item ->
+        RestDialog(
+            name = vm.exercises[item.exerciseId]?.name ?: "this exercise",
+            sec = item.restSec,
+            onPick = { restFor = null; haptics.tick(); vm.setRest(item, it) },
+            onDismiss = { restFor = null }
+        )
+    }
+}
+
+/** How long to rest after each set of one exercise. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RestDialog(name: String, sec: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
+    GlassDialog(onDismiss = onDismiss, accent = Sky) {
+        Text("REST", style = MaterialTheme.typography.labelSmall, color = Sky)
+        Spacer(Modifier.height(4.dp))
+        Text("After each set of $name", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+        Spacer(Modifier.height(16.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            (RoutineEditorViewModel.REST_CHOICES + sec).distinct().sorted().forEach { s ->
+                GlassChip(if (s == 0) "No rest" else WorkoutMath.shortDuration(s), selected = s == sec, onClick = { onPick(s) }, color = Sky)
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        GhostButton("Cancel", onDismiss, Modifier.fillMaxWidth())
+    }
 }
 
 @Composable
@@ -446,6 +511,10 @@ private fun ExerciseBlock(
     onTick: () -> Unit,
     onInstructions: () -> Unit,
     onRemove: () -> Unit,
+    onMove: (Int) -> Unit,
+    onReplace: () -> Unit,
+    onRest: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val exercise = vm.exercises[item.exerciseId]
     val tracking = vm.tracking(item)
@@ -454,7 +523,7 @@ private fun ExerciseBlock(
     var menu by remember { mutableStateOf(false) }
     val doneAll = logged.size >= item.sets
 
-    GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tint = if (doneAll) Accent else null) {
+    GlassCard(modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tint = if (doneAll) Accent else null) {
         Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable(onClickLabel = "How to do it", onClick = onInstructions)) {
@@ -467,6 +536,14 @@ private fun ExerciseBlock(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Exercise options", tint = TextMuted) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("How to do it") }, onClick = { menu = false; onInstructions() })
+                        val at = vm.items.indexOfFirst { it.key == item.key }
+                        if (at > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; onMove(-1) })
+                        if (at < vm.items.lastIndex) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; onMove(1) })
+                        DropdownMenuItem(text = { Text("Swap for another") }, onClick = { menu = false; onReplace() })
+                        DropdownMenuItem(
+                            text = { Text(if (item.restSec > 0) "Rest: ${WorkoutMath.shortDuration(item.restSec)}" else "Rest: none") },
+                            onClick = { menu = false; onRest() }
+                        )
                         DropdownMenuItem(text = { Text("Remove exercise", color = Coral) }, onClick = { menu = false; onRemove() })
                     }
                 }
@@ -625,7 +702,7 @@ private fun TimerBar(vm: WorkoutViewModel) {
 
 @Composable
 private fun RestPanel(vm: WorkoutViewModel, rest: Rest) {
-    val left = ((rest.endAt - vm.now + 999) / 1000).toInt().coerceAtLeast(0)
+    val left = rest.leftSec(vm.now)
     Column(Modifier.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -638,6 +715,8 @@ private fun RestPanel(vm: WorkoutViewModel, rest: Rest) {
         }
         Spacer(Modifier.height(8.dp))
         ProgressLine((left.toFloat() / rest.totalSec).coerceIn(0f, 1f), Sky)
+        Spacer(Modifier.height(8.dp))
+        Text("Next: ${rest.next}", style = MaterialTheme.typography.bodySmall, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -683,6 +762,11 @@ private fun KeepScreenOn() {
 /** Timer sounds (silent when the phone is, or switched off in Profile) plus haptics. */
 @Composable
 private fun CuePlayer(vm: WorkoutViewModel, haptics: Haptics) {
+    DisposableEffect(vm) {
+        RestTimer.playerOpen = true
+        onDispose { RestTimer.playerOpen = false }
+    }
+    LaunchedEffect(vm) { RestTimer.over.collect { haptics.heavy() } }
     LaunchedEffect(vm) {
         Sounds.warmUp(SfxKind.CUE)
         vm.cues.collect { cue ->
@@ -690,7 +774,6 @@ private fun CuePlayer(vm: WorkoutViewModel, haptics: Haptics) {
                 Cue.COUNT     -> { Sounds.play(Sfx.COUNT); haptics.tick() }
                 Cue.GO        -> { Sounds.play(Sfx.GO); haptics.confirm() }
                 Cue.DONE      -> { Sounds.play(Sfx.DONE); haptics.heavy() }
-                Cue.REST_OVER -> { Sounds.play(Sfx.REST_OVER); haptics.heavy() }
             }
         }
     }

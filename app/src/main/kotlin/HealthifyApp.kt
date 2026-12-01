@@ -30,6 +30,7 @@ import com.healthify.app.sound.SfxKind
 import com.healthify.app.sound.Sounds
 import com.healthify.app.time.DayClock
 import com.healthify.app.units.UnitsReview
+import com.healthify.app.workout.RestTimer
 import com.healthify.app.workout.WorkoutRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +105,7 @@ class HealthifyApp : Application() {
         _instance = this
         AppForeground.register(this)
         Sounds.init(this, appScope)
+        RestTimer.init(this)
         // Loaded with the first screen, never for a notification or a reboot.
         AppForeground.addListener(object : AppForeground.Listener {
             override fun onActivityShown(activity: Activity, first: Boolean) {

@@ -132,24 +132,19 @@ fun RoutineDetailScreen(
     }
 
     askBusy?.let { busy ->
-        GlassDialog(onDismiss = { askBusy = null }, accent = Gold) {
-            IconOrb(Gold, size = 56.dp) { Text("⏸️", fontSize = 26.sp) }
-            Spacer(Modifier.height(16.dp))
-            Text("A workout is still open", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
-            Spacer(Modifier.height(8.dp))
-            Text("\"${busy.title}\" isn't finished. Pick it up where you left off, or throw it away and start this one.",
-                style = MaterialTheme.typography.bodyMedium, color = TextMuted)
-            Spacer(Modifier.height(22.dp))
-            GlowButton("Resume it", { askBusy = null; onStarted(busy.id) }, accent = Gold, height = 52.dp)
-            Spacer(Modifier.height(10.dp))
-            GhostButton("Discard it and start this one", {
+        BusyDialog(
+            busy,
+            onResume = { askBusy = null; onStarted(busy.id) },
+            onReplace = {
                 askBusy = null
                 scope.launch {
+                    RestTimer.stopFor(busy.id)
                     repo.discard(busy.id)
                     routine?.let { onStarted(repo.start(it)) }
                 }
-            }, color = Coral)
-        }
+            },
+            onDismiss = { askBusy = null }
+        )
     }
     if (askDelete) {
         ConfirmDialog(
@@ -159,6 +154,23 @@ fun RoutineDetailScreen(
             onConfirm = { askDelete = false; scope.launch { repo.deleteRoutine(ref); onBack() } },
             onDismiss = { askDelete = false }
         )
+    }
+}
+
+/** Only one workout runs at a time: pick the open one up, or drop it for the new one. */
+@Composable
+fun BusyDialog(busy: WorkoutSessionEntity, onResume: () -> Unit, onReplace: () -> Unit, onDismiss: () -> Unit) {
+    GlassDialog(onDismiss = onDismiss, accent = Gold) {
+        IconOrb(Gold, size = 56.dp) { Text("⏸️", fontSize = 26.sp) }
+        Spacer(Modifier.height(16.dp))
+        Text("A workout is still open", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+        Spacer(Modifier.height(8.dp))
+        Text("\"${busy.title}\" isn't finished. Pick it up where you left off, or throw it away and start this one.",
+            style = MaterialTheme.typography.bodyMedium, color = TextMuted)
+        Spacer(Modifier.height(22.dp))
+        GlowButton("Resume it", onResume, accent = Gold, height = 52.dp)
+        Spacer(Modifier.height(10.dp))
+        GhostButton("Discard it and start this one", onReplace, color = Coral)
     }
 }
 
@@ -248,7 +260,7 @@ class RoutineEditorViewModel(private val repo: WorkoutRepository, target: String
 
         val EMOJIS = listOf("💪", "🏋️", "🤸", "🔥", "🎯", "🦵", "🏃", "🧘", "🙆", "⚡", "🌅", "🌙")
         val ACTIVITIES = listOf(ActivityType.STRENGTH, ActivityType.HIIT, ActivityType.STRETCH, ActivityType.YOGA, ActivityType.OTHER)
-        private val REST_CHOICES = listOf(0, 30, 45, 60, 90, 120, 180)
+        val REST_CHOICES = listOf(0, 30, 45, 60, 90, 120, 180)
         fun nextRest(sec: Int, by: Int): Int {
             val i = REST_CHOICES.indexOfFirst { it >= sec }.let { if (it < 0) REST_CHOICES.lastIndex else it }
             return REST_CHOICES[(i + by).coerceIn(0, REST_CHOICES.lastIndex)]

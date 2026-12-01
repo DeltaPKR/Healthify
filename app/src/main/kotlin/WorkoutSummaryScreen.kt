@@ -2,25 +2,37 @@ package com.healthify.app.ui.workout
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.healthify.app.Entitlements
+import com.healthify.app.Feature
+import com.healthify.app.data.db.WorkoutSessionEntity
 import com.healthify.app.health.WorkoutHealthSync
 import com.healthify.app.logs.ActivityType
 import com.healthify.app.sound.Sfx
 import com.healthify.app.sound.Sounds
 import com.healthify.app.ui.move.HealthConnectOffer
+import com.healthify.app.ui.snack.Snacks
 import com.healthify.app.ui.theme.*
 import com.healthify.app.units.UnitSystem
 import com.healthify.app.workout.*
@@ -46,12 +58,18 @@ fun WorkoutSummaryScreen(
     unit: UnitSystem,
     showCalories: Boolean,
     onDone: () -> Unit,
+    /** A workout was started from here. */
+    onStarted: (Long) -> Unit,
 ) {
     val summary by produceState<WorkoutSummary?>(null, sessionId) { value = repo.summary(sessionId) }
     // Live row, for hcSyncedAt: the Health Connect write lands after finishing.
     val live by remember(sessionId) { repo.sessionFlow(sessionId) }.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
+    val active by remember { repo.activeSessionFlow() }.collectAsState(initial = null)
     var askDelete by remember { mutableStateOf(false) }
+    var askBusy by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
+    var editNotes by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
     var confetti by remember { mutableIntStateOf(0) }
 
     val s = summary
@@ -153,6 +171,33 @@ fun WorkoutSummaryScreen(
                         }
                     }
                 }
+                val notes = live?.notes ?: session.notes
+                GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), onClick = { editNotes = true }) {
+                    Row(Modifier.padding(18.dp)) {
+                        Text("📝", fontSize = 20.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                notes.ifBlank { "Add a note" }, style = MaterialTheme.typography.bodyLarge,
+                                color = if (notes.isBlank()) TextMuted else TextPrimary
+                            )
+                            if (notes.isBlank()) Text("How it felt, what to change. Stays on this phone.", style = MaterialTheme.typography.bodySmall, color = TextDim)
+                        }
+                    }
+                }
+
+                val hasPlan = remember(session.plan) { WorkoutPlan.fromJson(session.plan).isNotEmpty() }
+                if (hasPlan) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!fresh) GhostButton("Do it again", {
+                        val busy = active
+                        if (busy != null) askBusy = busy
+                        else scope.launch { onStarted(repo.startAgain(session)) }
+                    }, Modifier.weight(1f), color = Accent)
+                    if (Entitlements.has(Feature.CUSTOM_ROUTINES)) {
+                        GhostButton("Save as routine", { naming = true }, Modifier.weight(1f))
+                    }
+                }
+
                 if (showCalories && session.kcalEstimate != null) {
                     Text("Calories are a rough estimate from the activity type, your weight and the time.",
                         style = MaterialTheme.typography.bodySmall, color = TextDim)
@@ -166,6 +211,41 @@ fun WorkoutSummaryScreen(
         ConfettiBurst(confetti, Modifier.fillMaxSize(), origin = Offset(0.5f, 0.25f), intensity = if (records.isNotEmpty()) 1.8f else 1f)
     }
 
+    askBusy?.let { busy ->
+        BusyDialog(
+            busy,
+            onResume = { askBusy = null; onStarted(busy.id) },
+            onReplace = {
+                askBusy = null
+                scope.launch {
+                    RestTimer.stopFor(busy.id)
+                    repo.discard(busy.id)
+                    s?.let { onStarted(repo.startAgain(it.session)) }
+                }
+            },
+            onDismiss = { askBusy = null }
+        )
+    }
+    if (editNotes) TextDialog(
+        label = "Notes", title = "How was it?", initial = live?.notes ?: s?.session?.notes.orEmpty(),
+        placeholder = "e.g. Felt strong. More weight on rows next time.", lines = 4, max = 500,
+        onSave = { editNotes = false; scope.launch { repo.setNotes(sessionId, it) } },
+        onDismiss = { editNotes = false }
+    )
+    if (naming) s?.let { sum ->
+        TextDialog(
+            label = "Save as routine", title = "Name your routine", initial = sum.session.title,
+            placeholder = "e.g. Monday push day", lines = 1, max = 40, required = true,
+            onSave = { name ->
+                naming = false
+                scope.launch {
+                    repo.saveAsRoutine(sum.session, name)
+                    Snacks.show("Saved to your routines", "💪")
+                }
+            },
+            onDismiss = { naming = false }
+        )
+    }
     if (askDelete) {
         ConfirmDialog(
             emoji = "🗑️", title = "Delete this workout?",
@@ -174,6 +254,38 @@ fun WorkoutSummaryScreen(
             onConfirm = { askDelete = false; scope.launch { repo.delete(sessionId); onDone() } },
             onDismiss = { askDelete = false }
         )
+    }
+}
+
+/** One text field to fill in. */
+@Composable
+private fun TextDialog(
+    label: String, title: String, initial: String, placeholder: String, lines: Int, max: Int,
+    onSave: (String) -> Unit, onDismiss: () -> Unit, required: Boolean = false,
+) {
+    var text by rememberSaveable { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
+    GlassDialog(onDismiss = onDismiss, accent = Accent) {
+        LaunchedEffect(Unit) { delay(200); runCatching { focus.requestFocus() } }
+        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = Accent)
+        Spacer(Modifier.height(4.dp))
+        Text(title, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(
+            value = text, onValueChange = { text = it.take(max) },
+            placeholder = { Text(placeholder, color = TextDim) },
+            singleLine = lines == 1, minLines = lines,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = if (lines == 1) ImeAction.Done else ImeAction.Default
+            ),
+            shape = RoundedCornerShape(16.dp), colors = glassFieldColors(Accent), modifier = Modifier.fillMaxWidth().focusRequester(focus)
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GhostButton("Cancel", onDismiss, Modifier.weight(1f))
+            GlowButton("Save", { Sounds.play(Sfx.POP); onSave(text.trim()) }, Modifier.weight(1f), enabled = !required || text.isNotBlank(), height = 52.dp)
+        }
     }
 }
 

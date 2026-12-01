@@ -80,6 +80,9 @@ class WorkoutRepository(
 
     fun historyFlow(exerciseId: String): Flow<List<SetHistoryRow>> = setDao.historyFlow(exerciseId)
 
+    /** The exercises done most recently, newest first. */
+    fun recentExerciseIds(limit: Int = 12): Flow<List<String>> = setDao.recentIdsFlow(limit)
+
     suspend fun best(exerciseId: String, excludeSession: Long = -1): Best =
         Best.of(setDao.best(exerciseId, excludeSession))
 
@@ -154,24 +157,45 @@ class WorkoutRepository(
      * go) and returns its session id. An unfinished workout is returned
      * instead, so two can never run at once.
      */
-    suspend fun start(routine: Routine?): Long {
+    suspend fun start(routine: Routine?): Long =
+        open(routine?.name ?: "Workout", routine?.activity ?: ActivityType.STRENGTH, routine?.ref, routine?.items.orEmpty())
+
+    /** Starts [session]'s exercises again, as they were at its end. */
+    suspend fun startAgain(session: WorkoutSessionEntity): Long =
+        open(session.title, ActivityType.of(session.activityType), session.routineRef, WorkoutPlan.fromJson(session.plan))
+
+    private suspend fun open(title: String, activity: ActivityType, ref: String?, items: List<PlanItem>): Long {
         sessions.active()?.let { return it.id }
-        val items = routine?.items.orEmpty().mapIndexed { i, p -> p.copy(key = i) }
-        val now = System.currentTimeMillis()
         return sessions.upsert(
             WorkoutSessionEntity(
                 date         = DayClock.todayIso(),
-                activityType = (routine?.activity ?: ActivityType.STRENGTH).key,
-                title        = routine?.name ?: "Workout",
-                startedAt    = now,
+                activityType = activity.key,
+                title        = title,
+                startedAt    = System.currentTimeMillis(),
                 endedAt      = null,
                 durationMin  = 0,
                 source       = LogSource.WORKOUT,
-                routineRef   = routine?.ref,
-                plan         = WorkoutPlan.toJson(items),
+                routineRef   = ref,
+                plan         = WorkoutPlan.toJson(items.mapIndexed { i, p -> p.copy(key = i) }),
             )
         )
     }
+
+    /** Keeps [session]'s exercises as a routine of the user's own; returns its ref. */
+    suspend fun saveAsRoutine(session: WorkoutSessionEntity, name: String): String {
+        val activity = ActivityType.of(session.activityType)
+        return saveRoutine(null, name, activity.emoji, activity, WorkoutPlan.fromJson(session.plan))
+    }
+
+    /** Stays on the phone: notes are never synced. */
+    suspend fun setNotes(sessionId: Long, notes: String) = sessions.setNotes(sessionId, notes.trim())
+
+    /** Routine ref → the day it was last finished. */
+    fun lastDoneFlow(): Flow<Map<String, String>> =
+        sessions.lastDoneFlow().map { rows -> rows.associate { it.routineRef to it.date } }
+
+    /** Every finished workout and activity, newest first. */
+    fun finishedFlow(): Flow<List<WorkoutSessionEntity>> = sessions.finishedFlow()
 
     suspend fun savePlan(sessionId: Long, items: List<PlanItem>) {
         val s = sessions.byId(sessionId) ?: return

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
@@ -33,9 +34,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.healthify.app.data.db.SetHistoryRow
+import com.healthify.app.ui.charts.ChartPoint
+import com.healthify.app.ui.charts.LineChart
+import com.healthify.app.ui.insights.Segments
 import com.healthify.app.ui.theme.*
 import com.healthify.app.units.UnitSystem
+import com.healthify.app.units.Units
 import com.healthify.app.workout.*
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -53,6 +59,8 @@ private val Accent = Green
 fun ExerciseLibraryScreen(
     repo: WorkoutRepository,
     pickMode: Boolean,
+    /** Pick mode: one exercise, to take another's place. */
+    single: Boolean,
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
     onPicked: (List<String>) -> Unit,
@@ -62,6 +70,8 @@ fun ExerciseLibraryScreen(
     var muscle by rememberSaveable { mutableStateOf<MuscleGroup?>(null) }
     var equipment by rememberSaveable { mutableStateOf<EquipmentGroup?>(null) }
     val picked = remember { mutableStateListOf<String>() }
+    var howTo by remember { mutableStateOf<Exercise?>(null) }
+    val recentIds by remember { repo.recentExerciseIds() }.collectAsState(initial = emptyList())
     var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -72,7 +82,7 @@ fun ExerciseLibraryScreen(
 
     Scaffold(
         topBar = {
-            TabHeader(if (pickMode) "Add exercises" else "Exercises", kicker = "Library", onBack = onBack) {
+            TabHeader(if (single) "Swap exercise" else if (pickMode) "Add exercises" else "Exercises", kicker = "Library", onBack = onBack) {
                 GlassIconButton(Icons.Rounded.Add, "Create your own exercise", { creating = true }, tint = Accent)
             }
         },
@@ -80,7 +90,7 @@ fun ExerciseLibraryScreen(
             if (pickMode) {
                 Box(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
                     GlowButton(
-                        if (picked.isEmpty()) "Pick exercises" else "Add ${picked.size}",
+                        if (single) "Use this one" else if (picked.isEmpty()) "Pick exercises" else "Add ${picked.size}",
                         { onPicked(picked.toList()) },
                         enabled = picked.isNotEmpty(),
                         height = 54.dp
@@ -134,7 +144,26 @@ fun ExerciseLibraryScreen(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = LocalBottomBarClearance.current + 16.dp)
             ) {
-                item {
+                fun tap(e: Exercise) {
+                    when {
+                        !pickMode      -> onOpen(e.id)
+                        e.id in picked -> picked.remove(e.id)
+                        else           -> { if (single) picked.clear(); picked.add(e.id) }
+                    }
+                }
+                // Browsing, not searching: what was done lately comes first.
+                val recent = if (query.isBlank() && muscle == null && equipment == null) {
+                    val byId = list.associateBy { it.id }
+                    recentIds.mapNotNull { byId[it] }
+                } else emptyList()
+                if (recent.isNotEmpty()) {
+                    item(key = "recent") { SectionLabel("Done recently", Modifier.padding(vertical = 6.dp)) }
+                    items(recent, key = { "r" + it.id }) { e ->
+                        LibraryRow(e, pickMode, e.id in picked, onTap = { tap(e) }, onHowTo = { howTo = e }, Modifier.animateItemPlacement())
+                    }
+                    item(key = "all") { SectionLabel("All exercises", Modifier.padding(top = 14.dp, bottom = 6.dp)) }
+                }
+                item(key = "count") {
                     Text(
                         if (list.isEmpty()) "No matches. Not in the library? Add it with +."
                         else "${list.size} exercise${if (list.size == 1) "" else "s"}",
@@ -143,44 +172,13 @@ fun ExerciseLibraryScreen(
                     )
                 }
                 items(list, key = { it.id }) { e ->
-                    val isPicked = e.id in picked
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .animateItemPlacement()
-                            .clip16()
-                            .clickable(onClickLabel = if (pickMode) "Select" else "Open") {
-                                if (pickMode) { if (isPicked) picked.remove(e.id) else picked.add(e.id) } else onOpen(e.id)
-                            }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(e.name, style = MaterialTheme.typography.bodyLarge, color = if (isPicked) Accent else TextPrimary,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                if (e.custom) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("YOURS", style = MaterialTheme.typography.labelSmall, color = Gold)
-                                }
-                            }
-                            Text(e.subtitle(), style = MaterialTheme.typography.bodySmall, color = TextMuted, maxLines = 1)
-                        }
-                        if (pickMode) {
-                            Icon(
-                                if (isPicked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = if (isPicked) "Selected" else "Not selected",
-                                tint = if (isPicked) Accent else TextDim
-                            )
-                        } else {
-                            Icon(Icons.Rounded.ChevronRight, null, tint = TextDim, modifier = Modifier.size(20.dp))
-                        }
-                    }
+                    LibraryRow(e, pickMode, e.id in picked, onTap = { tap(e) }, onHowTo = { howTo = e }, Modifier.animateItemPlacement())
                 }
             }
         }
     }
 
+    howTo?.let { InstructionsDialog(it) { howTo = null } }
     if (creating) {
         CustomExerciseDialog(
             initialName = query.trim().titleCase(),
@@ -189,11 +187,47 @@ fun ExerciseLibraryScreen(
                 scope.launch {
                     val e = repo.addCustomExercise(name, tracking, group?.muscles?.first() ?: "", equip?.let(::equipmentKey) ?: "")
                     query = ""
+                    if (single) picked.clear()
                     if (pickMode) picked.add(e.id) else onOpen(e.id)
                 }
             },
             onDismiss = { creating = false }
         )
+    }
+}
+
+/** An exercise in the library. Picking has its how-to a tap away, without losing the selection. */
+@Composable
+private fun LibraryRow(e: Exercise, pickMode: Boolean, isPicked: Boolean, onTap: () -> Unit, onHowTo: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip16()
+            .clickable(onClickLabel = if (pickMode) "Select" else "Open", onClick = onTap)
+            .padding(vertical = if (pickMode) 4.dp else 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(e.name, style = MaterialTheme.typography.bodyLarge, color = if (isPicked) Accent else TextPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (e.custom) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("YOURS", style = MaterialTheme.typography.labelSmall, color = Gold)
+                }
+            }
+            Text(e.subtitle(), style = MaterialTheme.typography.bodySmall, color = TextMuted, maxLines = 1)
+        }
+        if (pickMode) {
+            IconButton(onClick = onHowTo) { Icon(Icons.Rounded.Info, "How to do ${e.name}", tint = TextDim, modifier = Modifier.size(20.dp)) }
+            Icon(
+                if (isPicked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                contentDescription = if (isPicked) "Selected" else "Not selected",
+                tint = if (isPicked) Accent else TextDim
+            )
+        } else {
+            Icon(Icons.Rounded.ChevronRight, null, tint = TextDim, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
@@ -299,6 +333,8 @@ fun ExerciseDetailScreen(
                 }
             }
 
+            ProgressCard(history, e, unit)
+
             if (e.instructions.isNotEmpty()) {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -328,6 +364,46 @@ fun ExerciseDetailScreen(
         }
     }
 }
+
+/** How an exercise went over time, once there are two times to compare. */
+@Composable
+private fun ProgressCard(history: List<SetHistoryRow>, e: Exercise, unit: UnitSystem) {
+    var oneRepMax by rememberSaveable { mutableStateOf(false) }
+    val weighted = e.tracking == Tracking.WEIGHT
+    val points = remember(history, e, oneRepMax, unit) {
+        WorkoutMath.progress(history, e.tracking, oneRepMax && weighted).takeLast(MAX_POINTS).map { (iso, value) ->
+            ChartPoint(
+                runCatching { LocalDate.parse(iso).format(DayFormat) }.getOrDefault(iso),
+                if (weighted && unit == UnitSystem.IMPERIAL) Units.kgToLb(value) else value
+            )
+        }
+    }
+    val canEstimate = remember(history, e) { weighted && WorkoutMath.progress(history, e.tracking, true).size >= 2 }
+    if (points.size < 2 && !canEstimate) return
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp)) {
+            SectionLabel(
+                when (e.tracking) {
+                    Tracking.WEIGHT -> if (oneRepMax) "Estimated 1-rep max (${Weight.unitLabel(unit)})" else "Heaviest set (${Weight.unitLabel(unit)})"
+                    Tracking.REPS   -> "Most reps in a set"
+                    Tracking.TIME   -> "Longest set"
+                }
+            )
+            if (canEstimate) Segments(listOf(false to "Heaviest", true to "1-rep max"), oneRepMax, { oneRepMax = it }, Modifier.padding(top = 10.dp))
+            Spacer(Modifier.height(8.dp))
+            val format: (Float) -> String = if (e.tracking == Tracking.TIME) ({ WorkoutMath.clock(it.roundToInt()) }) else ({ Units.plain(it, if (weighted) 1 else 0) })
+            LineChart(
+                points = points,
+                description = "From ${format(points.first().value)} on ${points.first().label} to ${format(points.last().value)} on ${points.last().label}, " +
+                    "over ${points.size} workouts",
+                modifier = Modifier.fillMaxWidth().height(160.dp),
+                format = format
+            )
+        }
+    }
+}
+
+private const val MAX_POINTS = 30
 
 @Composable
 private fun RecordLines(best: Best, tracking: Tracking, unit: UnitSystem) {

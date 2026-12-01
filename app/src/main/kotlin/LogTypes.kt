@@ -1,5 +1,8 @@
 package com.healthify.app.logs
 
+import android.content.Context
+import com.healthify.app.HealthifyApp
+
 /** Meal slots, in the order the Food tab lists them. */
 enum class MealType(val key: String, val label: String, val emoji: String, /** For a day already past. */ val usualHour: Int) {
     BREAKFAST("breakfast", "Breakfast", "🌅", 8),
@@ -88,3 +91,15 @@ object LogSource {
 
 /** Weekly activity target shown on the Move tab (WHO adult guideline). */
 const val WEEKLY_ACTIVE_MINUTES_TARGET = 150
+
+/** The user's own weekly target for active minutes; a preference, not part of any score. */
+object WeeklyGoal {
+    private const val KEY = "weekly_active_goal"
+    const val STEP = 15
+    val RANGE = 30..900
+
+    private fun prefs(context: Context) = context.getSharedPreferences(HealthifyApp.PREFS_FILE, Context.MODE_PRIVATE)
+
+    fun read(context: Context): Int = prefs(context).getInt(KEY, WEEKLY_ACTIVE_MINUTES_TARGET).coerceIn(RANGE)
+    fun save(context: Context, minutes: Int) = prefs(context).edit().putInt(KEY, minutes.coerceIn(RANGE)).apply()
+}

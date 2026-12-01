@@ -201,6 +201,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- ── "Rest over" while a workout is running in the background ── -->
+        <!-- Explicit PendingIntent from AlarmManager; not exported. -->
+        <receiver
+            android:name=".workout.RestAlarmReceiver"
+            android:exported="false" />
+
         <!-- ── Streak heads-up (21:30, only when today isn't checked in) ── -->
         <!-- Explicit PendingIntent from AlarmManager; not exported. -->
         <receiver

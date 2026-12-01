@@ -62,6 +62,7 @@ import com.healthify.app.ui.history.describeDay
 import com.healthify.app.ui.theme.*
 import com.healthify.app.units.UnitSystem
 import com.healthify.app.units.Units
+import com.healthify.app.workout.WorkoutMath
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -290,7 +291,7 @@ private fun StatGrid(now: SpanStats, prev: SpanStats?, prevName: String, user: U
         Stat("💧", "Water a day", now.avgWater?.let { "${Units.plain(it, 1)} glasses" } ?: "—",
             delta(now.avgWater, prev?.avgWater, 0.1f) { Units.plain(it, 1) }
                 ?: now.avgWater?.let { Units.formatVolume((it * (user?.glassMl ?: 250)).roundToInt(), metric) }),
-        Stat("🏃", "Active time", minutes(now.activeMin), if (now.workouts == 1) "1 activity" else "${now.workouts} activities"),
+        Stat("🏃", "Active time", WorkoutMath.longDuration(now.activeMin), if (now.workouts == 1) "1 activity" else "${now.workouts} activities"),
     ) + listOfNotNull(
         Stat("🌱", "Habits done", "${now.habitsDone} of ${now.habitsDue}", "${100 * now.habitsDone / now.habitsDue.coerceAtLeast(1)}%").takeIf { now.habitsDue > 0 },
         Stat("📝", "Notes", "${now.notes}", null).takeIf { now.habitsDue > 0 || now.notes > 0 },
@@ -326,12 +327,6 @@ private fun StatTiles(cells: List<Stat>, modifier: Modifier = Modifier) {
     }
 }
 
-private fun minutes(min: Int): String = when {
-    min < 60      -> "$min min"
-    min % 60 == 0 -> "${min / 60} h"
-    min < 600     -> "${min / 60} h ${min % 60} m"
-    else          -> "${(min / 60f).roundToInt()} h"
-}
 
 /** Tags with how often they came up, as bars of one colour. */
 @Composable
@@ -415,7 +410,7 @@ fun YearInsights(
                 else (s.glasses * (user?.glassMl ?: 250) / 3785.41f).roundToInt(),
                 if (unit == UnitSystem.METRIC) "litres" else "gallons"
             )),
-            Stat("🏃", "Active time", minutes(s.activeMin), if (s.workouts == 1) "1 activity" else "${s.workouts} activities"),
+            Stat("🏃", "Active time", WorkoutMath.longDuration(s.activeMin), if (s.workouts == 1) "1 activity" else "${s.workouts} activities"),
             Stat("🌙", "Sleep a night", s.avgSleep?.let { "${Units.plain(it, 1)} h" } ?: "—", null),
             Stat("🚶", "Steps a day", s.avgSteps?.let { "%,d".format(it) } ?: "—", null),
             Stat("🌱", "Habits done", "%,d".format(s.habitsDone), "of %,d".format(s.habitsDue)).takeIf { s.habitsDue > 0 },

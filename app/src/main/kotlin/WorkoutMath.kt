@@ -1,6 +1,7 @@
 package com.healthify.app.workout
 
 import com.healthify.app.data.db.ExerciseBestRow
+import com.healthify.app.data.db.SetHistoryRow
 import com.healthify.app.data.db.WorkoutSetEntity
 import com.healthify.app.units.UnitSystem
 import com.healthify.app.units.Units
@@ -111,6 +112,23 @@ object WorkoutMath {
         return winner.entries.groupBy({ it.value }, { it.key }).mapValues { it.value.toSet() }
     }
 
+    /**
+     * An exercise over time, oldest first: each day's best by its own
+     * measure. With [oneRepMax], weights as the estimated 1-rep max instead
+     * of the heaviest set. Warm-ups don't count.
+     */
+    fun progress(rows: List<SetHistoryRow>, tracking: Tracking, oneRepMax: Boolean = false): List<Pair<String, Float>> =
+        rows.filter { !it.set.isWarmup }.groupBy { it.startedAt }.toSortedMap().values.mapNotNull { sets ->
+            val best = sets.mapNotNull { r ->
+                when (tracking) {
+                    Tracking.WEIGHT -> if (oneRepMax) epley(r.set.weightKg, r.set.reps)?.toFloat() else r.set.weightKg?.takeIf { it > 0f }
+                    Tracking.REPS   -> r.set.reps?.toFloat()
+                    Tracking.TIME   -> r.set.durationSec?.toFloat()
+                }
+            }.maxOrNull()
+            best?.let { sets.first().date to it }
+        }
+
     /** Weight × reps over the non-warm-up sets, in kg. */
     fun volumeKg(sets: List<WorkoutSetEntity>): Float =
         sets.filter { !it.isWarmup }.sumOf { ((it.weightKg ?: 0f) * (it.reps ?: 0)).toDouble() }.toFloat()
@@ -125,10 +143,18 @@ object WorkoutMath {
         return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
     }
 
+    /** Minutes as "45 min", "1 h 20 min", "32 h". */
+    fun longDuration(min: Int): String = when {
+        min < 60      -> "$min min"
+        min % 60 == 0 -> "${min / 60} h"
+        min < 600     -> "${min / 60} h ${min % 60} m"
+        else          -> "${(min / 60f).roundToInt()} h"
+    }
+
     fun shortDuration(sec: Int): String = when {
         sec < 60       -> "$sec s"
         sec % 60 == 0  -> "${sec / 60} min"
-        else           -> "${(sec / 60f * 10).roundToInt() / 10f} min"
+        else           -> "${Units.plain(sec / 60f, 1)} min"
     }
 
     private const val EPS = 0.001

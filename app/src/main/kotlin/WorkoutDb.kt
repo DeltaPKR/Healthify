@@ -198,7 +198,14 @@ interface WorkoutSetDao {
            WHERE s.exerciseId = :exerciseId AND w.endedAt IS NOT NULL
            ORDER BY w.startedAt DESC, s.setIndex LIMIT :limit"""
     )
-    fun historyFlow(exerciseId: String, limit: Int = 60): Flow<List<SetHistoryRow>>
+    fun historyFlow(exerciseId: String, limit: Int = 600): Flow<List<SetHistoryRow>>
+
+    /** Exercises done in finished workouts, the latest first. */
+    @Query(
+        """SELECT s.exerciseId FROM workout_sets s JOIN workout_sessions w ON w.id = s.sessionId
+           WHERE w.endedAt IS NOT NULL GROUP BY s.exerciseId ORDER BY MAX(w.startedAt) DESC LIMIT :limit"""
+    )
+    fun recentIdsFlow(limit: Int): Flow<List<String>>
 }
 
 @Dao

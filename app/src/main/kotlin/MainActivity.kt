@@ -69,6 +69,7 @@ import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.healthify.app.ui.workout.WorkoutHistoryScreen
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -171,7 +172,7 @@ object Routes {
     const val FOOD_ADD   = "food_add/{mealType}/{date}"   // search / scan into one meal slot
     const val ROUTINE      = "routine/{ref}"                   // preview + start
     const val ROUTINE_EDIT = "routine_edit/{target}"           // RoutineEditorViewModel.NEW, a ref, or a copy
-    const val EXERCISES    = "exercises?pick={pick}"           // library; pick=true returns ids
+    const val EXERCISES    = "exercises?pick={pick}&one={one}" // library; pick=true returns ids, one=true just one
     const val EXERCISE     = "exercise/{id}"
     const val WORKOUT      = "workout/{sessionId}"             // the player
     const val WORKOUT_DONE = "workout_done/{sessionId}?fresh={fresh}"
@@ -179,6 +180,7 @@ object Routes {
     const val HABIT        = "habit/{id}"                      // one habit's history
     const val DAY          = "day/{date}"                      // everything on one day
     const val JOURNAL      = "journal"                         // notes and tags
+    const val WORKOUTS     = "workouts"                        // every finished workout and activity
 
     /** savedStateHandle key the library (pick mode) returns its selection under. */
     const val PICKED = "picked_exercises"
@@ -187,7 +189,7 @@ object Routes {
     fun foodAdd(type: MealType, date: String) = "food_add/${type.key}/$date"
     fun routine(ref: String) = "routine/${Uri.encode(ref)}"
     fun routineEdit(target: String) = "routine_edit/${Uri.encode(target)}"
-    fun exercises(pick: Boolean) = "exercises?pick=$pick"
+    fun exercises(pick: Boolean, one: Boolean = false) = "exercises?pick=$pick&one=$one"
     fun exercise(id: String) = "exercise/${Uri.encode(id)}"
     fun workout(sessionId: Long) = "workout/$sessionId"
     fun habit(id: Long) = "habit/$id"
@@ -423,12 +425,16 @@ fun HealthifyNavGraph() {
 
         composable(
             Routes.EXERCISES,
-            arguments = listOf(navArgument("pick") { type = NavType.BoolType; defaultValue = false })
+            arguments = listOf(
+                navArgument("pick") { type = NavType.BoolType; defaultValue = false },
+                navArgument("one") { type = NavType.BoolType; defaultValue = false }
+            )
         ) { entry ->
             PushedPage {
                 ExerciseLibraryScreen(
                     repo     = workouts,
                     pickMode = entry.arguments?.getBoolean("pick") == true,
+                    single   = entry.arguments?.getBoolean("one") == true,
                     onBack   = { navController.popBackStack() },
                     onOpen   = { id -> navController.navigate(Routes.exercise(id)) },
                     onPicked = { ids ->
@@ -453,7 +459,7 @@ fun HealthifyNavGraph() {
         composable(Routes.WORKOUT, arguments = listOf(navArgument("sessionId") { type = NavType.LongType })) { entry ->
             val id = entry.arguments?.getLong("sessionId") ?: 0L
             val vm: WorkoutViewModel = viewModel(factory = WorkoutViewModel.Factory(workouts, id))
-            OnPickedExercises(entry) { vm.addExercises(it) }
+            OnPickedExercises(entry) { vm.onPicked(it) }
             PushedPage {
                 WorkoutPlayerScreen(
                     vm             = vm,
@@ -461,7 +467,7 @@ fun HealthifyNavGraph() {
                     // Discarding both leaves and removes the session, which the
                     // player also reacts to: pop only while it's still on top.
                     onLeave        = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() },
-                    onAddExercises = { navController.navigate(Routes.exercises(pick = true)) },
+                    onPickExercises = { replace -> navController.navigate(Routes.exercises(pick = true, one = replace)) },
                     onFinished     = { done ->
                         navController.navigate(Routes.workoutDone(done, fresh = true)) { popUpTo(Routes.MAIN) }
                     }
@@ -484,7 +490,20 @@ fun HealthifyNavGraph() {
                     fresh        = entry.arguments?.getBoolean("fresh") == true,
                     unit         = UnitSystem.of(user?.unitSystem),
                     showCalories = user?.countCalories == true,
-                    onDone       = { navController.popBackStack() }
+                    onDone       = { navController.popBackStack() },
+                    onStarted    = { id -> navController.navigate(Routes.workout(id)) { popUpTo(Routes.MAIN) } }
+                )
+            }
+        }
+
+        composable(Routes.WORKOUTS) {
+            PushedPage {
+                WorkoutHistoryScreen(
+                    repo          = workouts,
+                    logRepo       = app.logRepository,
+                    showCalories  = user?.countCalories == true,
+                    onBack        = { navController.popBackStack() },
+                    onOpenSummary = { id -> navController.navigate(Routes.workoutDone(id, fresh = false)) }
                 )
             }
         }
@@ -703,7 +722,8 @@ private fun MainTabs(navController: NavHostController) {
                             onNewRoutine    = { navController.navigate(Routes.routineEdit(RoutineEditorViewModel.NEW)) },
                             onOpenLibrary   = { navController.navigate(Routes.exercises(pick = false)) },
                             onOpenWorkout   = { id -> navController.navigate(Routes.workout(id)) },
-                            onOpenSummary   = { id -> navController.navigate(Routes.workoutDone(id, fresh = false)) }
+                            onOpenSummary   = { id -> navController.navigate(Routes.workoutDone(id, fresh = false)) },
+                            onOpenHistory   = { navController.navigate(Routes.WORKOUTS) }
                         )
                         TAB_INSIGHTS -> InsightsScreen(
                             repo           = repo,
@@ -712,7 +732,7 @@ private fun MainTabs(navController: NavHostController) {
                             onBack         = { goTo(TAB_HOME) },
                             onOpenDay      = { navController.navigate(Routes.day(it)) },
                             onOpenJournal  = { navController.navigate(Routes.JOURNAL) },
-                            onOpenWorkouts = { goTo(TAB_MOVE) }
+                            onOpenWorkouts = { navController.navigate(Routes.WORKOUTS) }
                         )
                     }
                 }

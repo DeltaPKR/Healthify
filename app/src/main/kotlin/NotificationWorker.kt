@@ -33,6 +33,7 @@ object NotificationChannels {
     const val REMINDERS   = "healthify_reminders"
     const val CHECK_IN    = "healthify_checkin"
     const val STREAK      = "healthify_streak"
+    const val WORKOUT     = "healthify_workout"
 
     // Bump this any time we need to force every existing install to drop
     // and re-create its NotificationChannels with refreshed settings.
@@ -111,6 +112,18 @@ object NotificationChannels {
                 description = context.getString(R.string.channel_streak_desc)
                 setSound(soundUri, audioAttrs)
                 enableVibration(true)
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(
+                WORKOUT,
+                context.getString(R.string.channel_workout_name),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = context.getString(R.string.channel_workout_desc)
+                setSound(soundUri, audioAttrs)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 250L, 150L, 250L)
             }
         )
     }

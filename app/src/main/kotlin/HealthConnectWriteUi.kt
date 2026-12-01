@@ -6,6 +6,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -14,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.HealthConnectClient
@@ -21,6 +27,7 @@ import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.healthify.app.health.WorkoutHealthSync
+import com.healthify.app.logs.WeeklyGoal
 import com.healthify.app.ui.theme.*
 import kotlinx.coroutines.launch
 
@@ -73,14 +80,33 @@ fun rememberHealthWriteSwitch(sync: WorkoutHealthSync, onTurnedOn: () -> Unit = 
 
 /** Move settings: whether workouts are saved to Health Connect. */
 @Composable
-fun MoveSettingsDialog(sync: WorkoutHealthSync, onDismiss: () -> Unit) {
+fun MoveSettingsDialog(sync: WorkoutHealthSync, weeklyGoal: Int, onWeeklyGoal: (Int) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val hc = rememberHealthWriteSwitch(sync)
     val available = sync.isAvailable
+    val haptics = rememberHaptics()
 
     GlassDialog(onDismiss = onDismiss, accent = Sky) {
         Text("MOVE SETTINGS", style = MaterialTheme.typography.labelSmall, color = Sky)
         Spacer(Modifier.height(4.dp))
+        Text("Weekly goal", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+        Spacer(Modifier.height(4.dp))
+        Text("Active minutes to aim for in a week. 150 is a common guideline.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = { haptics.tick(); onWeeklyGoal((weeklyGoal - WeeklyGoal.STEP).coerceIn(WeeklyGoal.RANGE)) },
+                enabled = weeklyGoal > WeeklyGoal.RANGE.first
+            ) { Icon(Icons.Rounded.Remove, "${WeeklyGoal.STEP} minutes less", tint = if (weeklyGoal > WeeklyGoal.RANGE.first) TextPrimary else TextDim) }
+            Text(
+                "$weeklyGoal min", style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = TABULAR), color = Green,
+                textAlign = TextAlign.Center, modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = { haptics.tick(); onWeeklyGoal((weeklyGoal + WeeklyGoal.STEP).coerceIn(WeeklyGoal.RANGE)) },
+                enabled = weeklyGoal < WeeklyGoal.RANGE.last
+            ) { Icon(Icons.Rounded.Add, "${WeeklyGoal.STEP} minutes more", tint = if (weeklyGoal < WeeklyGoal.RANGE.last) TextPrimary else TextDim) }
+        }
+        Spacer(Modifier.height(18.dp))
         Text("Save to Health Connect", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

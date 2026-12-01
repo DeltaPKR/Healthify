@@ -83,6 +83,9 @@ data class DayMinutes(val date: String, val minutes: Int)
 /** A day's finished activities: how long and how many. */
 data class DayActivity(val date: String, val minutes: Int, val sessions: Int)
 
+/** When a routine was last finished. */
+data class RoutineLast(val routineRef: String, val date: String)
+
 /** A day's glasses. */
 data class DayWater(val date: String, val total: Int)
 
@@ -187,6 +190,13 @@ interface WorkoutDao {
            GROUP BY date"""
     )
     fun activityByDayFlow(from: String, to: String): Flow<List<DayActivity>>
+
+    @Query("SELECT routineRef, MAX(date) AS date FROM workout_sessions WHERE endedAt IS NOT NULL AND routineRef IS NOT NULL GROUP BY routineRef")
+    fun lastDoneFlow(): Flow<List<RoutineLast>>
+
+    /** Not a change Health Connect or the cloud copy care about, so updatedAt stays. */
+    @Query("UPDATE workout_sessions SET notes = :notes WHERE id = :id")
+    suspend fun setNotes(id: Long, notes: String)
 
     /** Everything finished, newest first. */
     @Query("SELECT * FROM workout_sessions WHERE endedAt IS NOT NULL ORDER BY date DESC, startedAt DESC, id DESC")

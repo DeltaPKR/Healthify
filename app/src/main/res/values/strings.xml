@@ -10,6 +10,8 @@
     <string name="channel_checkin_desc">Reminder to log how your day went.</string>
     <string name="channel_streak_name">Streak updates</string>
     <string name="channel_streak_desc">A heads-up in the evening when your streak is about to end.</string>
+    <string name="channel_workout_name">Workout timer</string>
+    <string name="channel_workout_desc">Tells you when a rest is over while a workout is running in the background.</string>
 
     <!-- Launcher shortcuts (long-press the app icon) -->
     <string name="shortcut_checkin_short">Check in</string>
