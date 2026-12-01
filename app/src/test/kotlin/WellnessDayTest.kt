@@ -107,6 +107,22 @@ class WellnessDayTest {
         assertEquals(today, WellnessDay.checkInDay(today.plusDays(1), today, graceOpen = true))
     }
 
+    @Test fun aPastCheckInCanBeEditedButAMissedDayStaysMissed() {
+        val today = date(2026, 12, 1)
+        val lastWeek = today.minusDays(7)
+        assertEquals(lastWeek, WellnessDay.checkInDay(lastWeek, today, graceOpen = false, hasCheckIn = true))
+        assertEquals(today, WellnessDay.checkInDay(lastWeek, today, graceOpen = true, hasCheckIn = false))
+        assertEquals(today.minusDays(1), WellnessDay.checkInDay(today.minusDays(1), today, graceOpen = false, hasCheckIn = true))
+        assertEquals(today, WellnessDay.checkInDay(today.plusDays(1), today, graceOpen = true, hasCheckIn = true))
+    }
+
+    @Test fun instantOnPutsSmallHoursOnTheNextCalendarMorning() {
+        val day = date(2026, 12, 1)
+        assertEquals(at(berlin, 2026, 12, 1, 8, 30), WellnessDay.instantOn(day, 8, 30, berlin))
+        assertEquals(at(berlin, 2026, 12, 2, 1, 15), WellnessDay.instantOn(day, 1, 15, berlin))
+        for (h in 0..23) assertEquals(day, WellnessDay.dayOf(WellnessDay.instantOn(day, h, 30, berlin), berlin))
+    }
+
     @Test fun nextAtIsStrictlyAfterNow() {
         val now = at(berlin, 2026, 11, 2, 21, 30)
         assertEquals(at(berlin, 2026, 11, 3, 21, 30), WellnessDay.nextAt(now, berlin, 21, 30))

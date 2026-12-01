@@ -50,10 +50,25 @@ object WellnessDay {
 
     /**
      * The day a check-in may be for: [requested] when it's yesterday and
-     * grace is open, otherwise today — never older days or the future.
+     * grace is open, or any past day that already has a check-in to edit
+     * ([hasCheckIn]); otherwise today. A missed day can't be filled in later,
+     * and nothing can be checked in ahead.
      */
-    fun checkInDay(requested: LocalDate?, today: LocalDate, graceOpen: Boolean): LocalDate =
-        requested?.takeIf { it == today.minusDays(1) && graceOpen } ?: today
+    fun checkInDay(
+        requested: LocalDate?,
+        today: LocalDate,
+        graceOpen: Boolean,
+        hasCheckIn: Boolean = false,
+    ): LocalDate = requested?.takeIf {
+        it.isBefore(today) && (hasCheckIn || (it == today.minusDays(1) && graceOpen))
+    } ?: today
+
+    /**
+     * The moment of [hour]:[minute] on wellness day [day]: the hours before
+     * the 04:00 rollover belong to the next calendar morning.
+     */
+    fun instantOn(day: LocalDate, hour: Int, minute: Int, zone: ZoneId): Instant =
+        (if (hour < ROLLOVER_HOUR) day.plusDays(1) else day).atTime(hour, minute).atZone(zone).toInstant()
 
     /**
      * The first [hour]:[minute] strictly after [now], optionally only on

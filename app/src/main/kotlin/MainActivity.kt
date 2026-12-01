@@ -158,7 +158,7 @@ private const val HEALTH_CARD_SNOOZE_MS = 30L * 24 * 60 * 60 * 1000
 object Routes {
     const val ONBOARDING = "onboarding"
     const val MAIN       = "main"
-    const val CHECK_IN   = "checkin?day={day}"                 // day: ISO date, only yesterday during grace
+    const val CHECK_IN   = "checkin?day={day}"                 // day: ISO date; yesterday during grace, or a past check-in to edit
     const val PROFILE    = "profile"     // opened from the Home avatar
     const val REMINDERS  = "reminders"   // opened from Profile
     const val FOOD_ADD   = "food_add/{mealType}/{date}"   // search / scan into one meal slot
@@ -333,14 +333,16 @@ fun HealthifyNavGraph() {
             enterTransition  = { slideInVertically(tween(420, easing = EaseOutCubic)) { it / 5 } + fadeIn(tween(320)) },
             popExitTransition = { slideOutVertically(tween(300)) { it / 5 } + fadeOut(tween(260)) }
         ) { entry ->
+            // Only while it's still on top: a second pop would empty the app.
+            val close = { if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack() }
             CheckInScreen(
                 repo          = repo,
                 logRepo       = app.logRepository,
                 healthConnect = app.healthConnectManager,
                 streakRepo    = app.streakRepository,
                 day           = entry.arguments?.getString("day"),
-                onComplete    = { navController.popBackStack() },
-                onBack        = { navController.popBackStack() }
+                onComplete    = { close() },
+                onBack        = { close() }
             )
         }
 

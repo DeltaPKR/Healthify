@@ -20,6 +20,7 @@ object Units {
     private const val CM_PER_INCH = 2.54f
     private const val LB_PER_KG   = 2.2046226f
     private const val G_PER_OZ    = 28.349523f
+    private const val ML_PER_FLOZ = 29.573530f
 
     // Plausible adult ranges. Anything outside is stored as 0 ("unknown")
     // rather than poisoning BMI and, later, calorie targets.
@@ -51,6 +52,25 @@ object Units {
         kg <= 0f                  -> "—"
         unit == UnitSystem.METRIC -> "${plain(kg, 1)} kg"
         else                      -> "${kgToLb(kg).roundToInt()} lb"
+    }
+
+    /** A drink's volume: "250 ml", "1.75 L" or "8 fl oz". */
+    fun formatVolume(ml: Int, unit: UnitSystem): String = when {
+        unit == UnitSystem.IMPERIAL -> "${(ml / ML_PER_FLOZ).roundToInt()} fl oz"
+        ml >= 1000                  -> "${plain(ml / 1000f, 2)} L"
+        else                        -> "$ml ml"
+    }
+
+    /** Sizes a glass can have, in ml: round numbers in the user's own unit. */
+    fun glassSizes(unit: UnitSystem): List<Int> =
+        if (unit == UnitSystem.METRIC) (100..750 step 50).toList()
+        else (4..24).map { (it * ML_PER_FLOZ).roundToInt() }
+
+    /** The size [by] steps from [ml] (which needn't be one of the sizes itself). */
+    fun stepGlass(ml: Int, by: Int, unit: UnitSystem): Int {
+        val sizes = glassSizes(unit)
+        val nearest = sizes.indices.minByOrNull { kotlin.math.abs(sizes[it] - ml) } ?: 0
+        return sizes[(nearest + by).coerceIn(0, sizes.lastIndex)]
     }
 
     /**

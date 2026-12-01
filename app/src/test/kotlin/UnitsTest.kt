@@ -24,6 +24,23 @@ class UnitsTest {
         assertEquals(100f, Units.ozToG(Units.gToOz(100f)), 0.001f)
     }
 
+    @Test fun volumes() {
+        assertEquals("250 ml", Units.formatVolume(250, UnitSystem.METRIC))
+        assertEquals("1.75 L", Units.formatVolume(1750, UnitSystem.METRIC))
+        assertEquals("2 L", Units.formatVolume(2000, UnitSystem.METRIC))
+        assertEquals("8 fl oz", Units.formatVolume(237, UnitSystem.IMPERIAL))
+        assertEquals("8 fl oz", Units.formatVolume(250, UnitSystem.IMPERIAL))
+    }
+
+    @Test fun glassSizesStepThroughRoundNumbers() {
+        assertEquals(300, Units.stepGlass(250, 1, UnitSystem.METRIC))
+        assertEquals(200, Units.stepGlass(250, -1, UnitSystem.METRIC))
+        assertEquals(100, Units.stepGlass(100, -1, UnitSystem.METRIC))
+        assertEquals(750, Units.stepGlass(750, 1, UnitSystem.METRIC))
+        // 250 ml isn't a round number of ounces: stepping lands on one.
+        assertEquals("9 fl oz", Units.formatVolume(Units.stepGlass(250, 1, UnitSystem.IMPERIAL), UnitSystem.IMPERIAL))
+    }
+
     @Test fun formatting() {
         assertEquals("178 cm", Units.formatHeight(177.8f, UnitSystem.METRIC))
         assertEquals("5′ 10″", Units.formatHeight(177.8f, UnitSystem.IMPERIAL))

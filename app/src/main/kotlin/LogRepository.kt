@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.healthify.app.data.db.*
 import com.healthify.app.firebase.FirebaseSync
 import com.healthify.app.health.WorkoutHealthSync
+import com.healthify.app.journal.DayTags
 import com.healthify.app.logs.ActivityType
 import com.healthify.app.logs.LogSource
 import com.healthify.app.logs.MealQuality
@@ -37,6 +38,7 @@ class LogRepository(
     private val workoutDao = db.workoutDao()
     private val checkInDao = db.checkInDao()
     private val userDao    = db.userDao()
+    private val entryDao   = db.dayEntryDao()
 
     // ── Water ────────────────────────────────────────────────────────────────
     fun waterTotalFlow(date: String): Flow<Int> = waterDao.totalForDateFlow(date)
@@ -81,6 +83,48 @@ class LogRepository(
         val scored = updated.copy(wellnessScore = HealthScore.of(updated, userDao.getUserOnce()))
         checkInDao.upsert(scored)
         return scored
+    }
+
+    // ── Day entries: note, tags, sleep and steps typed in by hand ────────────
+    // Stay on the phone; only a check-in's own sleep and steps are synced.
+    fun entryFlow(date: String): Flow<DayEntryEntity?> = entryDao.forDateFlow(date)
+    suspend fun entry(date: String): DayEntryEntity? = entryDao.forDate(date)
+    suspend fun allTags(): List<String> = entryDao.allTags()
+
+    private suspend fun editEntry(date: String, change: (DayEntryEntity) -> DayEntryEntity) {
+        val before = entryDao.forDate(date) ?: DayEntryEntity(date = date)
+        val after = change(before)
+        when {
+            after.isEmpty   -> entryDao.delete(date)
+            after != before -> entryDao.upsert(after.copy(updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    suspend fun setNote(date: String, note: String, tags: Set<String>) = db.withTransaction {
+        editEntry(date) { it.copy(note = note.trim(), tags = DayTags.store(tags)) }
+    }
+
+    /**
+     * Sleep and steps typed in for [date]: null leaves a value alone, zero
+     * clears it. Like water, they're mirrored into the day's check-in (and
+     * its score) when there is one, so the two can't drift apart.
+     */
+    suspend fun setTyped(date: String, sleep: Float? = null, steps: Int? = null) {
+        if (sleep == null && steps == null) return
+        val checkIn = db.withTransaction {
+            editEntry(date) { e ->
+                e.copy(
+                    sleepHours = if (sleep == null) e.sleepHours else sleep.takeIf { it > 0f },
+                    steps      = if (steps == null) e.steps else steps.takeIf { it > 0 },
+                )
+            }
+            val ci = checkInDao.getCheckInForDate(date) ?: return@withTransaction null
+            val changed = ci.copy(sleepHours = sleep ?: ci.sleepHours, steps = steps ?: ci.steps)
+            if (changed == ci) return@withTransaction null
+            changed.copy(wellnessScore = HealthScore.of(changed, userDao.getUserOnce()))
+                .also { checkInDao.upsert(it) }
+        }
+        checkIn?.let { syncScope.launch { FirebaseSync.syncCheckIn(it) } }
     }
 
     // ── Meals ────────────────────────────────────────────────────────────────
