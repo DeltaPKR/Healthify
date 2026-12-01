@@ -1,11 +1,11 @@
 package com.healthify.app.logs
 
 /** Meal slots, in the order the Food tab lists them. */
-enum class MealType(val key: String, val label: String, val emoji: String) {
-    BREAKFAST("breakfast", "Breakfast", "🌅"),
-    LUNCH("lunch", "Lunch", "🥪"),
-    DINNER("dinner", "Dinner", "🍲"),
-    SNACK("snack", "Snacks", "🍎");
+enum class MealType(val key: String, val label: String, val emoji: String, /** For a day already past. */ val usualHour: Int) {
+    BREAKFAST("breakfast", "Breakfast", "🌅", 8),
+    LUNCH("lunch", "Lunch", "🥪", 13),
+    DINNER("dinner", "Dinner", "🍲", 19),
+    SNACK("snack", "Snacks", "🍎", 16);
 
     companion object {
         fun of(key: String): MealType = entries.firstOrNull { it.key == key } ?: SNACK
@@ -81,7 +81,9 @@ object LogSource {
     const val BACKFILL     = "backfill"   // water from pre-1.2.0 check-ins
     const val QUICK        = "quick"      // workout logged as type + minutes
     const val WORKOUT      = "workout"    // done in the workout player, with sets
-    const val SHORTCUT     = "shortcut"   // app shortcut / widget "+1 glass"
+    const val SHORTCUT     = "shortcut"   // launcher shortcut "+1 glass"
+    const val WIDGET       = "widget"     // home-screen widget "+1 glass"
+    const val TILE         = "tile"       // Quick Settings tile
 }
 
 /** Weekly activity target shown on the Move tab (WHO adult guideline). */

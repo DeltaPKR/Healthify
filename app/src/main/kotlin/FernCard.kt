@@ -320,6 +320,29 @@ fun FernSheet(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
+        Spacer(Modifier.height(16.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Sky.copy(alpha = 0.08f))
+                .border(1.dp, Sky.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("❄", fontSize = 20.sp, color = Sky)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${snap.streak.freezes} of ${StreakMath.MAX_FREEZES} streak freezes",
+                    style = MaterialTheme.typography.titleSmall, color = TextPrimary
+                )
+                Text(
+                    "Every ${StreakMath.FREEZE_EVERY} days in a row earns one. Miss a day and one covers it by itself.",
+                    style = MaterialTheme.typography.bodySmall, color = TextMuted
+                )
+            }
+        }
         Spacer(Modifier.height(18.dp))
         Text("SPECIES", style = MaterialTheme.typography.labelSmall, color = TextMuted)
         Spacer(Modifier.height(8.dp))

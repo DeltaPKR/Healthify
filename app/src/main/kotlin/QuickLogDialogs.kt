@@ -49,8 +49,14 @@ fun MealLogDialog(
     onSave: (type: MealType, name: String, quality: MealQuality, grams: Float?) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
+    /** New entries only: what this slot usually gets, and logging one of them again at once. */
+    usual: (suspend (MealType) -> List<MealEntryEntity>)? = null,
+    onRepeat: (MealEntryEntity, MealType) -> Unit = { _, _ -> },
+    /** New entries only: look a food up instead. */
+    onSearch: ((MealType) -> Unit)? = null,
 ) {
     var type by remember { mutableStateOf(existing?.let { MealType.of(it.mealType) } ?: initialType) }
+    val usualMeals by produceState(emptyList<MealEntryEntity>(), type) { value = usual?.invoke(type).orEmpty() }
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var quality by remember { mutableStateOf(MealQuality.of(existing?.quality)) }
     // Food-based entries (logged from search/scan) can change their amount.
@@ -74,6 +80,24 @@ fun MealLogDialog(
             MealType.entries.forEach { t ->
                 GlassChip(t.label, selected = type == t, onClick = { type = t }, color = Gold, leading = t.emoji)
             }
+        }
+
+        if (usualMeals.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            FieldLabel("Your usual: tap to log")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                usualMeals.forEach { m ->
+                    GlassChip(
+                        m.name, selected = false, color = Gold,
+                        leading = MealQuality.of(m.quality)?.emoji,
+                        onClick = { haptics.confirm(); Sounds.play(Sfx.POP); onRepeat(m, type) }
+                    )
+                }
+            }
+        }
+        if (onSearch != null) {
+            Spacer(Modifier.height(14.dp))
+            GhostButton("🔍  Search or scan a food", { onSearch(type) }, color = Gold, height = 46.dp)
         }
 
         Spacer(Modifier.height(16.dp))
@@ -105,7 +129,7 @@ fun MealLogDialog(
         }
 
         Spacer(Modifier.height(16.dp))
-        FieldLabel("How was it?")
+        FieldLabel(if (quality == null) "How was it? Pick one to save" else "How was it?")
         MealQuality.entries.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { q ->

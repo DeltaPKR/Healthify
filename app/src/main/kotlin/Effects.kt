@@ -10,10 +10,12 @@ import android.view.WindowManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -218,6 +220,7 @@ private fun DrawScope.auroraBlob(center: Offset, radius: Float, color: Color, al
  * coloured [tint] wash and outer [glow]. When [onClick] is set the card
  * dips slightly while pressed.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
@@ -227,6 +230,9 @@ fun GlassCard(
     glowRadius: Dp = 22.dp,
     borderBrush: Brush? = null,
     onClick: (() -> Unit)? = null,
+    /** A second action on a long press; [onLongClickLabel] tells TalkBack what it does. */
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -247,7 +253,15 @@ fun GlassCard(
             )
             .border(1.dp, borderBrush ?: Brush.verticalGradient(listOf(GlassBorderTop, GlassBorderBottom)), shape)
             .then(
-                if (onClick != null) Modifier.clickable(
+                if (onClick != null && onLongClick != null) Modifier.combinedClickable(
+                    interactionSource = interaction,
+                    indication = indication,
+                    role = Role.Button,
+                    onLongClickLabel = onLongClickLabel,
+                    onLongClick = onLongClick,
+                    onClick = onClick
+                )
+                else if (onClick != null) Modifier.clickable(
                     interactionSource = interaction,
                     indication = indication,
                     role = Role.Button,

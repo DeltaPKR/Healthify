@@ -11,10 +11,13 @@ import com.healthify.app.logs.MealQuality
 import com.healthify.app.logs.MealType
 import com.healthify.app.score.HealthScore
 import com.healthify.app.time.DayClock
+import com.healthify.app.time.WellnessDay
 import com.healthify.app.workout.WorkoutMath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.util.UUID
 
 /**
  * All-day logs: water, meals, activities.
@@ -50,9 +53,24 @@ class LogRepository(
      */
     suspend fun changeWater(delta: Int, source: String, date: String = DayClock.todayIso()): Int {
         if (delta == 0) return waterTotal(date)
-        val (total, checkIn) = db.withTransaction {
+        return editWater(date) {
             if (delta > 0) waterDao.insert(WaterLogEntity(date = date, glasses = delta, source = source))
             else removeNewest(date, -delta)
+        }
+    }
+
+    fun waterLogsFlow(date: String): Flow<List<WaterLogEntity>> = waterDao.forDateFlow(date)
+
+    /** Takes one entry back, whichever it is. */
+    suspend fun removeWaterLog(log: WaterLogEntity): Int = editWater(log.date) { waterDao.delete(log) }
+
+    /** Undo of [removeWaterLog]: the entry returns at its own time. */
+    suspend fun restoreWaterLog(log: WaterLogEntity): Int = editWater(log.date) { waterDao.insert(log.copy(id = 0)) }
+
+    /** Runs [change] on the day's log, then mirrors its total into the check-in and the cloud copy. */
+    private suspend fun editWater(date: String, change: suspend () -> Unit): Int {
+        val (total, checkIn) = db.withTransaction {
+            change()
             val total = waterDao.totalForDate(date)
             total to mirrorIntoCheckIn(date, total)
         }
@@ -147,9 +165,25 @@ class LogRepository(
         quality: MealQuality,
         date: String = DayClock.todayIso(),
     ): MealEntryEntity = saveMeal(
-        (existing ?: MealEntryEntity(date = date, mealType = type.key, quality = quality.key))
+        (existing ?: MealEntryEntity(date = date, mealType = type.key, quality = quality.key, loggedAt = mealTime(type, date)))
             .copy(mealType = type.key, name = name, quality = quality.key)
     )
+
+    /** What this slot usually gets: the meals logged into it most in the last weeks. */
+    suspend fun usualMeals(type: MealType, limit: Int = 3): List<MealEntryEntity> =
+        mealDao.usualFor(type.key, DayClock.iso(DayClock.today().minusDays(USUAL_DAYS)), limit)
+
+    /** Logs [meal] again, with the same food, amount and quality, into [type] on [date]. */
+    suspend fun repeatMeal(meal: MealEntryEntity, type: MealType, date: String = DayClock.todayIso()): MealEntryEntity =
+        saveMeal(meal.copy(id = 0, syncId = UUID.randomUUID().toString(), date = date, mealType = type.key, loggedAt = mealTime(type, date)))
+
+    /**
+     * When a meal logged now for [date] was eaten: now for today, the
+     * slot's usual hour for a day that has passed.
+     */
+    fun mealTime(type: MealType, date: String): Long =
+        if (date == DayClock.todayIso()) DayClock.now().toEpochMilli()
+        else WellnessDay.instantOn(LocalDate.parse(date), type.usualHour, 0, DayClock.zone()).toEpochMilli()
 
     suspend fun deleteMeal(meal: MealEntryEntity) {
         mealDao.delete(meal)
@@ -162,9 +196,9 @@ class LogRepository(
         workoutDao.minutesByDayFlow(from, to)
 
     /** Logs a finished activity of [minutes] that ended now. */
-    suspend fun logActivity(type: ActivityType, minutes: Int, date: String = DayClock.todayIso()) {
+    suspend fun logActivity(type: ActivityType, minutes: Int, date: String = DayClock.todayIso()): WorkoutSessionEntity {
         val end = System.currentTimeMillis()
-        saveWorkout(
+        return saveWorkout(
             WorkoutSessionEntity(
                 date         = date,
                 activityType = type.key,
@@ -214,5 +248,13 @@ class LogRepository(
         workoutDao.delete(stored)
         syncScope.launch { FirebaseSync.deleteWorkout(stored.syncId) }
         healthSync?.onDeleted(stored)
+    }
+
+    /** Undo of [deleteWorkout] for a logged activity: the same row, to be written to Health Connect again. */
+    suspend fun restoreActivity(session: WorkoutSessionEntity): WorkoutSessionEntity =
+        saveWorkout(session.copy(id = 0, hcSyncedAt = null))
+
+    private companion object {
+        const val USUAL_DAYS = 60L
     }
 }

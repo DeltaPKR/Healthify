@@ -167,7 +167,7 @@ private fun StepsCard(steps: Int, known: Boolean, goal: Int, healthConnected: Bo
             Text("STEPS TODAY", style = MaterialTheme.typography.labelSmall, color = TextMuted)
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(if (known) "%,d".format(steps) else "—", style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = TABULAR),
+                Text(if (known) "%,d".format(steps) else "—", style = MaterialTheme.typography.displayLarge.copy(fontSize = 36.sp, lineHeight = 44.sp),
                     color = TextPrimary)
                 Text("  / %,d".format(goal), style = MaterialTheme.typography.titleMedium, color = TextMuted,
                     modifier = Modifier.padding(bottom = 6.dp))

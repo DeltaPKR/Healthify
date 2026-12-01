@@ -91,6 +91,9 @@ interface WaterLogDao {
     @Query("SELECT * FROM water_logs WHERE date = :date ORDER BY loggedAt DESC, id DESC")
     suspend fun forDateNewestFirst(date: String): List<WaterLogEntity>
 
+    @Query("SELECT * FROM water_logs WHERE date = :date ORDER BY loggedAt DESC, id DESC")
+    fun forDateFlow(date: String): Flow<List<WaterLogEntity>>
+
     @Insert
     suspend fun insert(log: WaterLogEntity): Long
 
@@ -114,6 +117,20 @@ interface MealDao {
 
     @Delete
     suspend fun delete(meal: MealEntryEntity)
+
+    /**
+     * The meals logged most often into a slot since [since], each as it was
+     * last logged. A food counts once however its name was edited.
+     */
+    @Query(
+        """SELECT m.* FROM meal_entries m JOIN (
+               SELECT MAX(id) AS lastId, COUNT(*) AS n, MAX(loggedAt) AS last FROM meal_entries
+               WHERE mealType = :type AND name != '' AND quality != 'skip' AND date >= :since
+               GROUP BY CASE WHEN foodItemId IS NOT NULL THEN 'f:' || foodItemId ELSE 'n:' || LOWER(name) END
+               ORDER BY n DESC, last DESC LIMIT :limit
+           ) u ON u.lastId = m.id ORDER BY u.n DESC, u.last DESC"""
+    )
+    suspend fun usualFor(type: String, since: String, limit: Int): List<MealEntryEntity>
 }
 
 @Dao

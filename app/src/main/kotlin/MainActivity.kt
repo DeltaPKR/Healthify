@@ -100,6 +100,7 @@ import com.healthify.app.ui.food.FoodAddViewModel
 import com.healthify.app.ui.food.FoodScreen
 import com.healthify.app.ui.food.dayLabel
 import com.healthify.app.ui.insights.InsightsScreen
+import com.healthify.app.ui.logs.WaterSheet
 import com.healthify.app.ui.move.MoveScreen
 import com.healthify.app.ui.workout.ExerciseDetailScreen
 import com.healthify.app.ui.workout.ExerciseLibraryScreen
@@ -612,7 +613,10 @@ private fun MainTabs(navController: NavHostController) {
                             vm                = dashVm,
                             onNavigateCheckIn = { navController.navigate(Routes.checkIn()) },
                             onCheckInYesterday = { navController.navigate(Routes.checkIn(DayClock.iso(DayClock.today().minusDays(1)))) },
-                            onNavigateProfile = { navController.navigate(Routes.PROFILE) }
+                            onNavigateProfile = { navController.navigate(Routes.PROFILE) },
+                            onSearchFood      = { type -> navController.navigate(Routes.foodAdd(type, DayClock.todayIso())) },
+                            onOpenMove        = { goTo(TAB_MOVE) },
+                            onOpenWorkout     = { id -> navController.navigate(Routes.workout(id)) }
                         )
                         TAB_FOOD     -> FoodScreen(
                             logRepo   = app.logRepository,
@@ -667,9 +671,13 @@ private fun DashboardPage(
     vm: DashboardViewModel,
     onNavigateCheckIn: () -> Unit,
     onCheckInYesterday: () -> Unit,
-    onNavigateProfile: () -> Unit
+    onNavigateProfile: () -> Unit,
+    onSearchFood: (MealType) -> Unit,
+    onOpenMove: () -> Unit,
+    onOpenWorkout: (Long) -> Unit
 ) {
     val app = HealthifyApp.instance
+    val activeWorkout by remember { app.workoutRepository.activeSessionFlow() }.collectAsState(initial = null)
 
     // ── Permissions: asked where they make sense, never on arrival ────────
     // 1.5.0 moved the notification and Health Connect asks into onboarding,
@@ -755,6 +763,11 @@ private fun DashboardPage(
             remindersSnoozedUntil = System.currentTimeMillis() + REMINDERS_CARD_SNOOZE_MS
             prefs.edit().putLong(KEY_REMINDERS_CARD_SNOOZED_UNTIL, remindersSnoozedUntil).apply()
         },
+        waterSheet              = { date, onDismiss -> WaterSheet(date, app.logRepository, app.repository, onDismiss) },
+        onSearchFood            = onSearchFood,
+        onOpenMove              = onOpenMove,
+        activeWorkout           = activeWorkout,
+        onResumeWorkout         = onOpenWorkout,
         showFernIntro           = !fernIntroSeen && hasCheckIns,
         onFernIntroSeen         = {
             fernIntroSeen = true

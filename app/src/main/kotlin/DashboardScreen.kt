@@ -43,6 +43,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.healthify.app.data.db.CheckInEntity
+import com.healthify.app.data.db.DayEntryEntity
 import com.healthify.app.data.db.MealEntryEntity
 import com.healthify.app.data.db.UserEntity
 import com.healthify.app.data.db.WorkoutSessionEntity
@@ -70,8 +71,12 @@ import com.healthify.app.ui.fern.FernIntroDialog
 import com.healthify.app.ui.fern.FernSheet
 import com.healthify.app.ui.logs.ActivityLogDialog
 import com.healthify.app.ui.logs.MealLogDialog
+import com.healthify.app.ui.logs.SleepDialog
+import com.healthify.app.ui.logs.StepsDialog
 import com.healthify.app.ui.profile.UnitsReviewCard
+import com.healthify.app.ui.snack.Snacks
 import com.healthify.app.ui.theme.*
+import com.healthify.app.units.Units
 import com.healthify.app.units.UnitsReview
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -102,9 +107,16 @@ data class DashboardUiState(
     val activeMinutesToday: Int = 0,
     val stepsToday: Int     = 0,
     val sleepHours: Float   = 0f,
-    /** Health Connect or the check-in supplied a value; false shows "—", not 0. */
+    /** Health Connect, the user or the check-in supplied a value; false shows "—", not 0. */
     val stepsKnown: Boolean = false,
     val sleepKnown: Boolean = false,
+    /** The value is Health Connect's, so there's nothing to type in. */
+    val stepsFromHealth: Boolean = false,
+    val sleepFromHealth: Boolean = false,
+    /** The wellness day all of this is about (ISO). */
+    val date: String = "",
+    /** The score's parts, for the breakdown. */
+    val parts: List<HealthScore.Part> = emptyList(),
     /** Streak, fern and week, derived from the check-ins. */
     val streak: StreakSnapshot? = null,
     val aiTip: String       = "",
@@ -141,6 +153,8 @@ class DashboardViewModel(
         val water: Int,
         val meals: List<MealEntryEntity>,
         val workouts: List<WorkoutSessionEntity>,
+        /** Sleep or steps the user typed in. */
+        val entry: DayEntryEntity? = null,
     )
 
     /**
@@ -175,6 +189,7 @@ class DashboardViewModel(
                         logRepo.mealsFlow(today),
                         logRepo.workoutsFlow(today),
                     ) { u, ci, water, meals, workouts -> Local(u, ci, water, meals, workouts) }
+                        .combine(logRepo.entryFlow(today)) { local, entry -> local.copy(entry = entry) }
                 }
                 .combine(slow.filterNotNull()) { local, s -> local to s }
                 .combine(streakRepo.snapshots()) { (local, s), snap -> Triple(local, s, snap) }
@@ -233,15 +248,16 @@ class DashboardViewModel(
     private suspend fun publish(l: Local, s: Slow, snap: StreakSnapshot) {
         val ci = l.checkIn
         // Health Connect wins when it actually has data; otherwise what the
-        // user entered during check-in, so a 0-reading from HC doesn't wipe
-        // out manually entered sleep/steps.
-        val steps = if (s.hcStepsKnown) s.hcSteps else (ci?.steps ?: 0)
-        val sleep = if (s.hcSleepKnown) s.hcSleep else (ci?.sleepHours ?: 0f)
-        val stepsKnown = s.hcStepsKnown || (ci?.steps ?: 0) > 0
-        val sleepKnown = s.hcSleepKnown || (ci != null && ci.sleepHours > 0f)
+        // user typed in, on Home or in the check-in, so a 0-reading from HC
+        // doesn't wipe out manually entered sleep/steps.
+        val steps = if (s.hcStepsKnown) s.hcSteps else (l.entry?.steps ?: ci?.steps ?: 0)
+        val sleep = if (s.hcSleepKnown) s.hcSleep else (l.entry?.sleepHours ?: ci?.sleepHours ?: 0f)
+        val stepsKnown = s.hcStepsKnown || steps > 0
+        val sleepKnown = s.hcSleepKnown || sleep > 0f
         // Before the check-in, food comes from the meals logged so far.
         val food  = ci?.foodQuality ?: MealQuality.forDay(l.meals.map { it.quality })?.key
-        val score = HealthScore.compute(ci, steps, sleep, l.user, water = l.water, food = food)
+        val parts = HealthScore.parts(ci, steps, sleep, l.user, water = l.water, food = food)
+        val score = parts.sumOf { it.points }.coerceIn(0, 100)
 
         // Steps keep climbing after the check-in: write the live values into
         // today's row so Insights and Profile match home, and the row still
@@ -278,6 +294,10 @@ class DashboardViewModel(
             sleepHours             = sleep,
             stepsKnown             = stepsKnown,
             sleepKnown             = sleepKnown,
+            stepsFromHealth        = s.hcStepsKnown,
+            sleepFromHealth        = s.hcSleepKnown,
+            date                   = DayClock.iso(snap.today),
+            parts                  = parts,
             streak                 = snap,
             aiTip                  = tip,
             healthScore            = score,
@@ -292,11 +312,41 @@ class DashboardViewModel(
     fun changeWater(delta: Int) = viewModelScope.launch { logRepo.changeWater(delta, LogSource.HOME) }
 
     fun saveMeal(type: MealType, name: String, quality: MealQuality) = viewModelScope.launch {
-        logRepo.saveMeal(null, type, name, quality)
+        logged(type, logRepo.saveMeal(null, type, name, quality))
     }
 
+    suspend fun usualMeals(type: MealType): List<MealEntryEntity> = logRepo.usualMeals(type)
+
+    fun repeatMeal(meal: MealEntryEntity, type: MealType) = viewModelScope.launch {
+        logged(type, logRepo.repeatMeal(meal, type))
+    }
+
+    private fun logged(type: MealType, meal: MealEntryEntity) =
+        Snacks.undo("Added to ${type.label.lowercase()}", type.emoji) { logRepo.deleteMeal(meal) }
+
     fun logActivity(type: ActivityType, minutes: Int) = viewModelScope.launch {
-        logRepo.logActivity(type, minutes)
+        val saved = logRepo.logActivity(type, minutes)
+        Snacks.undo("${type.label} logged · $minutes min", type.emoji) { logRepo.deleteWorkout(saved) }
+    }
+
+    /** Sleep or steps typed in for today; zero clears them. */
+    fun setTyped(sleep: Float? = null, steps: Int? = null) = viewModelScope.launch {
+        val date = uiState.date.ifEmpty { DayClock.todayIso() }
+        val before = logRepo.entry(date)
+        logRepo.setTyped(date, sleep, steps)
+        val text = when {
+            sleep != null && sleep > 0f -> "Sleep: ${Units.plain(sleep, 1)} h"
+            sleep != null               -> "Sleep cleared"
+            (steps ?: 0) > 0            -> "Steps: %,d".format(steps)
+            else                        -> "Steps cleared"
+        }
+        Snacks.undo(text, if (sleep != null) "🌙" else "🚶") {
+            logRepo.setTyped(
+                date,
+                sleep = if (sleep != null) before?.sleepHours ?: 0f else null,
+                steps = if (steps != null) before?.steps ?: 0 else null,
+            )
+        }
     }
 
     /** Changes only the fern's look; locked species can't be chosen. */
@@ -349,6 +399,13 @@ fun DashboardScreen(
     remindersOff: Boolean = false,
     onTurnOnReminders: () -> Unit = {},
     onDismissReminders: () -> Unit = {},
+    /** The water sheet for a day, hosted by the page (it needs the repositories). */
+    waterSheet: @Composable (date: String, onDismiss: () -> Unit) -> Unit = { _, _ -> },
+    onSearchFood: (MealType) -> Unit = {},
+    onOpenMove: () -> Unit = {},
+    /** A workout that's still running, to pick up again. */
+    activeWorkout: WorkoutSessionEntity? = null,
+    onResumeWorkout: (Long) -> Unit = {},
     /** First open after updating from 1.4: introduce the fern once. */
     showFernIntro: Boolean = false,
     onFernIntroSeen: () -> Unit = {},
@@ -357,6 +414,11 @@ fun DashboardScreen(
     var showMealDialog by remember { mutableStateOf(false) }
     var showActivityDialog by remember { mutableStateOf(false) }
     var showFernSheet by remember { mutableStateOf(false) }
+    var showWater by remember { mutableStateOf(false) }
+    var showScore by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
+    var showSteps by remember { mutableStateOf(false) }
+    val canConnect = s.healthConnectAvailable && !s.healthConnectConnected
 
     // Refresh on resume — picks up changes from CheckIn, Profile, Notifications
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -402,7 +464,18 @@ fun DashboardScreen(
             )
         }
 
-        RingsCard(s, Modifier.staggeredEnter(1))
+        activeWorkout?.let { w ->
+            ResumeWorkoutCard(w, { onResumeWorkout(w.id) }, Modifier.staggeredEnter(1))
+        }
+
+        RingsCard(
+            s,
+            onScore = { showScore = true },
+            onWater = { showWater = true },
+            onSteps = { if (s.stepsFromHealth) onOpenMove() else showSteps = true },
+            onSleep = { if (s.sleepFromHealth) showScore = true else showSleep = true },
+            modifier = Modifier.staggeredEnter(1)
+        )
 
         QuickLogRow(
             water          = s.waterToday,
@@ -411,6 +484,7 @@ fun DashboardScreen(
             mealKcal       = if (s.user?.countCalories == true) s.mealsToday.totals().kcal else null,
             activeMinutes  = s.activeMinutesToday,
             onWater        = viewModel::changeWater,
+            onWaterSheet   = { showWater = true },
             onMeal         = { showMealDialog = true },
             onActivity     = { showActivityDialog = true },
             modifier       = Modifier.staggeredEnter(2)
@@ -461,9 +535,41 @@ fun DashboardScreen(
                 showMealDialog = false
             },
             onDelete    = null,
-            onDismiss   = { showMealDialog = false }
+            onDismiss   = { showMealDialog = false },
+            usual       = viewModel::usualMeals,
+            onRepeat    = { meal, type -> viewModel.repeatMeal(meal, type); showMealDialog = false },
+            onSearch    = { type -> showMealDialog = false; onSearchFood(type) }
         )
     }
+    if (showWater && s.date.isNotEmpty()) waterSheet(s.date) { showWater = false }
+    if (showSleep) SleepDialog(
+        current   = s.sleepHours.takeIf { s.sleepKnown },
+        goal      = s.user?.sleepGoalHours ?: 8f,
+        title     = "How long did you sleep?",
+        onSave    = { showSleep = false; viewModel.setTyped(sleep = it) },
+        onDismiss = { showSleep = false },
+        onConnect = if (canConnect) ({ showSleep = false; onConnectHealthConnect() }) else null
+    )
+    if (showSteps) StepsDialog(
+        current   = s.stepsToday.takeIf { s.stepsKnown },
+        goal      = s.user?.stepGoal ?: 10_000,
+        title     = "How many steps so far?",
+        onSave    = { showSteps = false; viewModel.setTyped(steps = it) },
+        onDismiss = { showSteps = false },
+        onConnect = if (canConnect) ({ showSteps = false; onConnectHealthConnect() }) else null
+    )
+    if (showScore) ScoreSheet(
+        score = s.healthScore,
+        rows = scoreRows(
+            s,
+            onWater   = { viewModel.changeWater(1) },
+            onSteps   = { showScore = false; showSteps = true },
+            onSleep   = { showScore = false; showSleep = true },
+            onMeal    = { showScore = false; showMealDialog = true },
+            onCheckIn = { showScore = false; onNavigateCheckIn() }
+        ),
+        onDismiss = { showScore = false }
+    )
     if (showActivityDialog) {
         ActivityLogDialog(
             existing  = null,
@@ -604,9 +710,76 @@ private fun Avatar(name: String?, onClick: () -> Unit) {
     }
 }
 
-// ── Hero: activity rings ─────────────────────────────────────────────────────
+/** Today's score, part by part, each with the one thing that would add to it. */
+private fun scoreRows(
+    s: DashboardUiState,
+    onWater: () -> Unit,
+    onSteps: () -> Unit,
+    onSleep: () -> Unit,
+    onMeal: () -> Unit,
+    onCheckIn: () -> Unit,
+): List<ScoreRow> {
+    val waterGoal = (s.user?.waterGoalGlasses ?: 8).coerceAtLeast(1)
+    val stepGoal  = (s.user?.stepGoal ?: 10_000).coerceAtLeast(1)
+    val sleepGoal = s.user?.sleepGoalHours ?: 8f
+    val checkIn   = s.todayCheckIn
+    return s.parts.map { p ->
+        when (p.label) {
+            "Water" -> ScoreRow(p, "${s.waterToday} of $waterGoal glasses", "+1 glass") {
+                Sounds.water(s.waterToday, s.waterToday + 1, waterGoal)
+                onWater()
+            }
+            "Steps" -> ScoreRow(p,
+                if (s.stepsKnown) "%,d of %,d".format(s.stepsToday, stepGoal) else "Not known yet",
+                if (s.stepsFromHealth) null else if (s.stepsKnown) "Change" else "Add", onSteps)
+            "Sleep" -> ScoreRow(p,
+                if (s.sleepKnown) "${Units.plain(s.sleepHours, 1)} of ${Units.plain(sleepGoal, 1)} h" else "Not known yet",
+                if (s.sleepFromHealth) null else if (s.sleepKnown) "Change" else "Add", onSleep)
+            "Food" -> ScoreRow(p,
+                when {
+                    checkIn != null            -> "From your check-in"
+                    s.mealsToday.isEmpty()     -> "No meals logged yet"
+                    s.mealsToday.size == 1     -> "From 1 meal"
+                    else                       -> "From ${s.mealsToday.size} meals"
+                },
+                if (checkIn != null) "Change" else "Log meal", if (checkIn != null) onCheckIn else onMeal)
+            else -> ScoreRow(p, if (checkIn != null) "From your check-in" else "Comes with your check-in",
+                if (checkIn != null) "Change" else "Check in", onCheckIn)
+        }
+    }
+}
+
+/** A workout left running: one tap back into it. */
 @Composable
-private fun RingsCard(s: DashboardUiState, modifier: Modifier = Modifier) {
+private fun ResumeWorkoutCard(session: WorkoutSessionEntity, onResume: () -> Unit, modifier: Modifier = Modifier) {
+    GlassCard(
+        modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        shape = RoundedCornerShape(20.dp), tint = Gold, onClick = onResume
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("⏱️", fontSize = 20.sp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("WORKOUT IN PROGRESS", style = MaterialTheme.typography.labelSmall, color = Gold)
+                Text(session.title, style = MaterialTheme.typography.titleSmall, color = TextPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text("Resume", style = MaterialTheme.typography.titleSmall, color = Gold)
+        }
+    }
+}
+
+// ── Hero: activity rings ─────────────────────────────────────────────────────
+/** The rings open the score breakdown; each legend opens or adds its own value. */
+@Composable
+private fun RingsCard(
+    s: DashboardUiState,
+    onScore: () -> Unit,
+    onWater: () -> Unit,
+    onSteps: () -> Unit,
+    onSleep: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val waterGoal = (s.user?.waterGoalGlasses ?: 8).coerceAtLeast(1)
     val stepGoal  = (s.user?.stepGoal ?: 10_000).coerceAtLeast(1)
     val sleepGoal = (s.user?.sleepGoalHours ?: 8f).coerceAtLeast(0.5f)
@@ -621,7 +794,12 @@ private fun RingsCard(s: DashboardUiState, modifier: Modifier = Modifier) {
             Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 18.dp, start = 12.dp, end = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(Modifier.radialGlow(scoreColor(s.healthScore), alpha = if (s.todayCheckIn != null) 0.14f else 0.06f, scale = 1.05f)) {
+            Box(
+                Modifier
+                    .radialGlow(scoreColor(s.healthScore), alpha = if (s.todayCheckIn != null) 0.14f else 0.06f, scale = 1.05f)
+                    .clip(CircleShape)
+                    .clickable(onClickLabel = "Show where the score comes from", role = Role.Button, onClick = onScore)
+            ) {
                 ActivityRings(
                     rings = listOf(
                         RingSpec(waterP, WaterStart, WaterEnd),
@@ -631,8 +809,9 @@ private fun RingsCard(s: DashboardUiState, modifier: Modifier = Modifier) {
                     score = s.healthScore,
                     description = "Health score ${s.healthScore}. " +
                         "Water $water of $waterGoal glasses. " +
-                        "Steps ${s.stepsToday} of $stepGoal. " +
-                        "Sleep ${"%.1f".format(s.sleepHours)} of ${"%.1f".format(sleepGoal)} hours."
+                        (if (s.stepsKnown) "Steps ${s.stepsToday} of $stepGoal. " else "Steps not known. ") +
+                        (if (s.sleepKnown) "Sleep ${"%.1f".format(s.sleepHours)} of ${"%.1f".format(sleepGoal)} hours."
+                         else "Sleep not known.")
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -650,16 +829,18 @@ private fun RingsCard(s: DashboardUiState, modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth()) {
-                RingLegend("Water", "$water/$waterGoal", waterP, WaterEnd)
+                RingLegend("Water", "$water/$waterGoal", waterP, WaterEnd, onWater, "Open today's water")
                 // Unknown isn't zero: no step or sleep source shows a dash and
-                // where to fill it in, never a 0% to feel bad about.
+                // a way to fill it in, never a 0% to feel bad about.
                 RingLegend(
                     "Steps", if (s.stepsKnown) compactSteps(s.stepsToday) else "—", stepsP, StepsEnd,
-                    caption = if (s.stepsKnown) null else if (s.healthConnectAvailable) "Connect" else "At check-in"
+                    onSteps, if (s.stepsFromHealth) "Open Move" else "Type in your steps",
+                    caption = if (s.stepsKnown) null else "+ Add"
                 )
                 RingLegend(
                     "Sleep", if (s.sleepKnown) "%.1fh".format(s.sleepHours) else "—", sleepP, SleepEnd,
-                    caption = if (s.sleepKnown) null else if (s.healthConnectAvailable) "Connect" else "At check-in"
+                    onSleep, if (s.sleepFromHealth) "Show the score" else "Type in your sleep",
+                    caption = if (s.sleepKnown) null else "+ Add"
                 )
             }
         }
@@ -676,6 +857,7 @@ private fun QuickLogRow(
     mealKcal: Int?,
     activeMinutes: Int,
     onWater: (Int) -> Unit,
+    onWaterSheet: () -> Unit,
     onMeal: () -> Unit,
     onActivity: () -> Unit,
     modifier: Modifier = Modifier
@@ -685,12 +867,15 @@ private fun QuickLogRow(
         modifier.fillMaxWidth().padding(horizontal = 20.dp).height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Water: +1 is the whole tile; the small − undoes the last glass.
+        // Water: +1 is the whole tile; the small − undoes the last glass; a
+        // long press opens the day's water.
         GlassCard(
             Modifier.weight(1f).fillMaxHeight(),
             shape = RoundedCornerShape(20.dp),
             tint = WaterEnd,
-            onClick = { haptics.tick(); Sounds.water(water, water + 1, waterGoal); onWater(1) }
+            onClick = { haptics.tick(); Sounds.water(water, water + 1, waterGoal); onWater(1) },
+            onLongClick = { haptics.heavy(); onWaterSheet() },
+            onLongClickLabel = "Open today's water"
         ) {
             Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -783,9 +968,24 @@ private fun compactSteps(steps: Int): String =
     if (steps >= 10_000) "%.1fk".format(steps / 1000f) else "%,d".format(steps)
 
 @Composable
-private fun RowScope.RingLegend(label: String, value: String, progress: Float, color: Color, caption: String? = null) {
+private fun RowScope.RingLegend(
+    label: String,
+    value: String,
+    progress: Float,
+    color: Color,
+    onClick: () -> Unit,
+    onClickLabel: String,
+    caption: String? = null,
+) {
     val done = progress >= 1f
-    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(color))
             Spacer(Modifier.width(6.dp))
@@ -803,7 +1003,7 @@ private fun RowScope.RingLegend(label: String, value: String, progress: Float, c
         Text(
             caption ?: if (done) "✓ Goal" else "${(progress.coerceIn(0f, 1f) * 100).roundToInt()}%",
             style = MaterialTheme.typography.labelMedium,
-            color = if (caption != null) TextMuted else color,
+            color = color,
             maxLines = 1
         )
     }
