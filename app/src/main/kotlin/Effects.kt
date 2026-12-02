@@ -84,8 +84,28 @@ val LocalReducedMotion = staticCompositionLocalOf { false }
 @Composable
 fun rememberReducedMotion(): Boolean {
     val ctx = LocalContext.current
-    return remember {
+    val system = remember {
         Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+    return system || Motion.calmer
+}
+
+/** Profile's "Calmer motion": less movement than the system asks for, never more. */
+object Motion {
+    private const val KEY = "calmer_motion"
+    private var prefs: android.content.SharedPreferences? = null
+
+    var calmer by mutableStateOf(false)
+        private set
+
+    fun init(context: android.content.Context) {
+        prefs = context.getSharedPreferences(com.healthify.app.HealthifyApp.PREFS_FILE, android.content.Context.MODE_PRIVATE)
+        calmer = prefs?.getBoolean(KEY, false) == true
+    }
+
+    fun turn(on: Boolean) {
+        calmer = on
+        prefs?.edit()?.putBoolean(KEY, on)?.apply()
     }
 }
 
@@ -725,6 +745,9 @@ fun GlassDialog(
     accent: Color = Green,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    // A dialog is a window of its own, over anything that covers the screen:
+    // while the app is locked it isn't drawn at all (and comes back as it was).
+    if (com.healthify.app.AppLock.locked) return
     // On Android 15+ dialog windows are edge-to-edge but report no insets
     // inside, so a tall sheet ran under the gesture bar. Measure the bars
     // from the activity (outside the dialog) and cap the sheet's height so

@@ -66,7 +66,7 @@ fun rememberHealthWriteSwitch(sync: WorkoutHealthSync, onTurnedOn: () -> Unit = 
     }
     state.request = {
         scope.launch {
-            if (sync.hasPermission()) granted(true) else launcher.launch(sync.permissions)
+            if (sync.hasPermission()) granted(true) else { com.healthify.app.AppLock.leavingOnPurpose(); launcher.launch(sync.permissions) }
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {

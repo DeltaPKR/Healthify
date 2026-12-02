@@ -20,6 +20,7 @@ object BarcodeScanner {
     }
 
     fun scan(context: Context, onOutcome: (Outcome) -> Unit) {
+        com.healthify.app.AppLock.leavingOnPurpose()
         val options = GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(
                 Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8,

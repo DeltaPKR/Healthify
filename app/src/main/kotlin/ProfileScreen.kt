@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.healthify.app.AppLock
+import com.healthify.app.ui.theme.Motion
 import com.healthify.app.widget.WaterTileService
 import com.healthify.app.widget.WidgetUpdater
 import kotlinx.coroutines.flow.SharingStarted
@@ -132,6 +134,16 @@ class ProfileViewModel(private val repo: AppRepository) : ViewModel() {
         load()
     }
 
+    fun setFocus(focus: Set<FocusArea>) = viewModelScope.launch {
+        repo.setGoals(FocusArea.store(focus))
+        repo.getUserOnce()?.let { FirebaseSync.syncUser(it) }
+    }
+
+    fun setGlass(ml: Int) = viewModelScope.launch {
+        val u = repo.getUserOnce() ?: return@launch
+        repo.setWaterPrefs(u.waterGoalGlasses, ml)
+    }
+
     fun resetOnboarding() = viewModelScope.launch {
         val current = repo.getUserOnce() ?: return@launch
         repo.saveUser(current.copy(onboardingComplete = false))
@@ -163,6 +175,9 @@ fun ProfileScreen(
     val activeReminders by viewModel.activeReminders.collectAsState()
     var showEdit by remember { mutableStateOf(false) }
     var showConfirmReset by remember { mutableStateOf(false) }
+    var showLock by remember { mutableStateOf(false) }
+    var showGlass by remember { mutableStateOf(false) }
+    var showFocus by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -274,7 +289,7 @@ fun ProfileScreen(
 
             // ── Body Metrics ─────────────────────────────────────────────
             SectionLabel("Body metrics")
-            GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+            GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), onClick = { showEdit = true }) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     val units = UnitSystem.of(u.unitSystem)
                     InfoRow("📏 Height", Units.formatHeight(u.heightCm, units))
@@ -312,7 +327,7 @@ fun ProfileScreen(
 
             // ── Goals ────────────────────────────────────────────────────
             SectionLabel("Daily goals")
-            GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+            GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), onClick = { showEdit = true }) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     InfoRow("🚶 Steps", "%,d".format(u.stepGoal))
                     HorizontalDivider(color = Divider)
@@ -335,9 +350,15 @@ fun ProfileScreen(
 
             // ── Focus (picked in onboarding; tips and presets follow it) ──
             val focus = FocusArea.parse(u.goals)
-            if (focus.isNotEmpty()) {
-                SectionLabel("Your focus")
-                ChipFlow(FocusArea.entries.filter { it in focus }.map { "${it.emoji} ${it.label}" }, color = Green, dim = GreenDim)
+            SectionLabel("Your focus")
+            GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), onClick = { showFocus = true }) {
+                Row(Modifier.padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        if (focus.isEmpty()) Text("Nothing picked. Tap to choose.", style = MaterialTheme.typography.bodyMedium, color = TextMuted)
+                        else ChipFlow(FocusArea.entries.filter { it in focus }.map { "${it.emoji} ${it.label}" }, color = Green, dim = GreenDim)
+                    }
+                    Icon(Icons.Default.ChevronRight, "Change your focus", tint = TextMuted)
+                }
             }
 
             // ── Settings ─────────────────────────────────────────────────
@@ -349,6 +370,15 @@ fun ProfileScreen(
                     HorizontalDivider(color = Divider)
                     SwitchRow("⏱️ Workout timer sounds", "The 3-2-1, the end of a set and the end of a rest.",
                         Sounds.cuesOn, Sounds::turnCues)
+                    HorizontalDivider(color = Divider)
+                    SwitchRow("🌀 Calmer motion", "No drifting light, confetti or bouncing.",
+                        Motion.calmer, Motion::turn)
+                    HorizontalDivider(color = Divider)
+                    ActionRow("🔒 App lock", "Your phone's screen lock in front of Fernday",
+                        value = if (AppLock.enabled) "On" else "Off", onClick = { showLock = true })
+                    HorizontalDivider(color = Divider)
+                    val unit = UnitSystem.of(u.unitSystem)
+                    ActionRow("💧 Glass size", value = Units.formatVolume(u.glassMl, unit), onClick = { showGlass = true })
                 }
             }
 
@@ -440,6 +470,16 @@ fun ProfileScreen(
             }
         )
     }
+
+    if (showLock) AppLockDialog(onDismiss = { showLock = false })
+    if (showGlass) s.user?.let { user ->
+        GlassSizeDialog(user.glassMl, UnitSystem.of(user.unitSystem), onPick = { showGlass = false; viewModel.setGlass(it) }, onDismiss = { showGlass = false })
+    }
+    if (showFocus) FocusDialog(
+        current = FocusArea.parse(s.user?.goals),
+        onSave = { showFocus = false; viewModel.setFocus(it) },
+        onDismiss = { showFocus = false }
+    )
 
     // ── Reset confirm ─────────────────────────────────────────────────────
     if (showConfirmReset) {

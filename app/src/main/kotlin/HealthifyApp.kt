@@ -29,6 +29,7 @@ import com.healthify.app.score.HealthScore
 import com.healthify.app.sound.SfxKind
 import com.healthify.app.sound.Sounds
 import com.healthify.app.time.DayClock
+import com.healthify.app.ui.theme.Motion
 import com.healthify.app.units.UnitsReview
 import com.healthify.app.widget.WaterTileService
 import com.healthify.app.widget.WidgetUpdater
@@ -112,6 +113,8 @@ class HealthifyApp : Application() {
         AppForeground.register(this)
         Sounds.init(this, appScope)
         RestTimer.init(this)
+        AppLock.init(this)
+        Motion.init(this)
         // Loaded with the first screen, never for a notification or a reboot.
         AppForeground.addListener(object : AppForeground.Listener {
             override fun onActivityShown(activity: Activity, first: Boolean) {

@@ -101,6 +101,13 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- ── App lock: covers the app until the phone's lock is confirmed ── -->
+        <activity
+            android:name=".LockActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Healthify.Lock" />
+
         <!-- ── Health Connect: privacy policy link ─────────────────────── -->
         <!--
           Health Connect's "privacy policy" link opens this; it must show the

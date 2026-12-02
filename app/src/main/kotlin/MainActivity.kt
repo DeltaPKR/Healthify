@@ -69,6 +69,8 @@ import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.healthify.app.AppLock
+import com.healthify.app.LockCover
 import com.healthify.app.ui.workout.WorkoutHistoryScreen
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -227,8 +229,12 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize()) {
                         AuroraBackground(tint = Aurora.tint)
                         HealthifyNavGraph()
+                        // The lock screen is an activity of its own; this hides
+                        // the frame or two before it arrives.
+                        if (AppLock.locked) LockCover()
                     }
                 }
+                LaunchedEffect(AppLock.enabled) { AppLock.applyPrivacy(this@MainActivity) }
             }
         }
     }
@@ -819,6 +825,7 @@ private fun DashboardPage(
             onDismiss  = { showHcRationale = false },
             onContinue = {
                 showHcRationale = false
+                AppLock.leavingOnPurpose()
                 permLauncher.launch(hc.requiredPermissions)
             }
         )

@@ -12,6 +12,11 @@
         <item name="android:windowLightNavigationBar">false</item>
     </style>
 
+    <!-- The app lock's screen: the night background from its first frame. -->
+    <style name="Theme.Healthify.Lock" parent="Theme.Healthify">
+        <item name="android:windowBackground">@color/splash_bg</item>
+    </style>
+
     <!--
       Cold-start splash theme — handed to the Activity via the manifest so
       Android 12+ shows the proper system splash (centered launcher icon on
