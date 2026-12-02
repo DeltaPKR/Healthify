@@ -18,10 +18,11 @@ Character counts include the limit Play enforces.
 > URLs keep the old word. See `PLAY_CONSOLE.md` §17.
 
 ## Short description (≤ 80 chars)
-**Wellness check-ins, meals, workouts, steps and sleep, with reminders that stick.**
-(80 / 80)
+**Daily check-ins, habits, a journal, meals and workouts, with a fern that grows.**
+(79 / 80)
 
 ### Alternates
+- `Wellness check-ins, meals, workouts, steps and sleep, with reminders that stick.` (80, 1.5.0)
 - `Log water, meals and workouts. Check in daily. See steps, sleep and your trend.` (79)
 - `Daily check-ins, mood + sleep tracking, smart reminders. Built for routine.` (75)
 - `Track mood, sleep, water, steps. Build a streak that rewards consistency.` (72)
@@ -32,106 +33,114 @@ Character counts include the limit Play enforces.
 ## Full description (≤ 4000 chars)
 
 ```
-Fernday is a calm, focused wellness tracker — not a social network, not
-a fitness leaderboard. Log your day as it happens, check in each evening,
-and see how you're really doing, with the data to back it up.
+Fernday is a calm, private wellness tracker, not a social network and not
+a leaderboard. Log your day as it happens, check in each evening, and
+watch your own fern grow with you.
 
 WHAT YOU GET
 
 • A fern that grows with you
-  Every daily check-in grows your own fern, shaped by your days, with new
-  species to unlock. Miss a few days and it droops. It never dies.
-
-• Log as you go
-  Water in one tap (or straight from a reminder with "+1 glass"), meals
-  and activities whenever they happen. Your evening check-in fills itself
-  in from what you logged.
+  Every check-in grows your own fern, shaped by your days, with species
+  and pots to earn. Miss a few days and it droops. It never dies.
 
 • Daily check-in
-  Mood, water, food, sleep and a 1–5 rating of the day in under a minute,
-  turned into a 0–100 wellness score you can follow over time.
+  Mood, water, food, sleep and a rating of the day in under a minute,
+  turned into a 0–100 wellness score. Add tags and a line if you like.
+
+• Every day has a page
+  Look back at any day: score, note, water, sleep, steps, meals,
+  activities and habits. Fix what you forgot.
+
+• Habits
+  Your own small daily checklist, on the days you choose, with a reminder
+  you can tick straight from the notification.
+
+• Insights and journal
+  Your trend, a month as a calendar of scores or moods, a year in pixels,
+  and what tends to go with your better days. Find any note again in the
+  journal.
+
+• Log as you go
+  Water in one tap: in the app, from a reminder, the home-screen widget
+  or a Quick Settings tile. Meals and activities for any day.
 
 • Food
-  Log meals by slot and how they went. Search the Open Food Facts database,
-  scan a barcode, or add your own foods. Calorie counting is optional and
-  off by default — turn it on for a daily estimate and macros.
+  Log meals by slot, log your usual ones again in one tap, search Open
+  Food Facts or scan a barcode. Calorie counting is optional and off by
+  default.
 
 • Workouts
-  Ten ready-made routines, from morning mobility to barbell 5×5, or build
-  your own. 870+ exercises with how-to steps, built in and working
-  offline. The workout player saves each set as you tick it, shows last
-  time's numbers, runs rest timers and timed sets with a 3-2-1 countdown,
-  and marks your personal records.
+  Ready-made routines or your own, 870+ exercises with how-to steps,
+  offline. The player saves each set as you tick it, keeps the rest timer
+  running when you leave it, marks personal records and charts progress.
 
-• Smart dashboard
-  Steps and sleep from Android Health Connect (optional, each granted
-  separately) next to the water and mood you logged, feeding your score.
+• Health Connect
+  Steps and sleep (optional, each granted separately) feed your score.
+  Optionally save your workouts there too.
 
-• Save workouts to Health Connect
-  Optional and off by default: type, name and time only, so your other
-  fitness apps see them too.
+• Reminders that stick
+  At the minute you set, with snooze, a pause for days off, and an evening
+  heads-up before a streak ends.
 
-• Reliable reminders
-  Water, movement, check-in and wind-down nudges at the minute you set,
-  plus an evening heads-up before a streak ends. Each one is yours to change.
+• Streaks that forgive
+  A day runs until 4 AM, a missed check-in can be made up until noon, and
+  every 7 days in a row earns a streak freeze.
 
-• Insights and streaks
-  Your wellness trend, weekly mood, averages, and current and longest
-  streak. A day runs until 4 AM, missed check-ins can be made up until noon
-  the next day, and every 7 days in a row earns a streak freeze.
-
-• Offline-first
-  Everything works without a connection. A one-way copy of your logs is
-  kept under an anonymous ID; restoring it on a new phone isn't available yet.
+• Yours to set up
+  An optional app lock with your phone's own screen lock, gentle sounds
+  you can turn off, and calmer motion.
 
 PRIVACY THAT MATCHES THE MARKETING
 
 • No ads. No data sold to anyone.
-• Anonymous usage and crash reports, which you can turn off in Profile.
-• Health Connect readings stay on your device. Only daily summaries (e.g.
-  "12 345 steps today") leave the phone.
-• Food searches and scanned barcodes go to Open Food Facts to look them
-  up. Nothing else is sent with them.
-• Anonymous sign-in — no account, email or phone number. A display name
-  is optional.
-• Your local database is excluded from Android cloud backup and device
-  transfer.
+• Notes, tags and habits never leave your phone.
+• Health Connect readings stay on your device; only daily summaries
+  (e.g. "12 345 steps") go to a one-way copy under an anonymous ID.
+• Anonymous usage and crash reports, which you can turn off.
+• Food searches and barcodes go to Open Food Facts, nothing else with them.
+• No account, email or phone number needed.
 • Request full data deletion any time at deltapkr.developer@gmail.com.
 
 PERMISSIONS WE ASK FOR
 
-• Notifications — to deliver your reminders.
-• Exact alarms — so reminders fire at the minute you set.
-• Boot completed — to re-arm reminders after a reboot.
-• Health Connect — reads Steps and Sleep only, granted separately,
-  revocable any time, and used solely for the dashboard and your wellness
-  score. Optionally, only if you turn it on, saves your workouts there as
-  exercise sessions. Nothing else: no heart rate, no distance, no
-  calories, no location.
+• Notifications, exact alarms and boot completed: reminders and the rest
+  timer at the minute you set, also after a reboot.
+• Health Connect: reads Steps and Sleep only; saves workouts only if you
+  turn that on. No heart rate, distance, calories or location.
 
-PERMISSIONS WE WILL NEVER ASK FOR
+WE NEVER ASK FOR
 
-• Location.
-• Camera (barcode scanning runs inside Google Play services), microphone,
-  SMS, call logs.
-• Contacts, calendar, or files.
+Location, camera (barcodes are scanned inside Google Play services),
+microphone, SMS, call logs, contacts, calendar or files.
 
-REQUIREMENTS
+Android 8.0 or higher. Fernday is not a medical device and does not
+diagnose, treat or prevent any condition. Calorie targets are estimates,
+not medical advice.
 
-• Android 8.0 or higher. Health Connect (free, by Google) is optional.
-
-Fernday is not a medical device. It does not diagnose, treat, or prevent
-any condition, and calorie targets are estimates, not medical advice. If
-you have a health concern, see a clinician.
-
-— Built by DeltaPKR. Feedback: deltapkr.developer@gmail.com
+Built by DeltaPKR. Feedback: deltapkr.developer@gmail.com
 ```
 
-(3844 / 4000 chars, counted with newlines)
+(3207 / 4000 chars, counted with newlines)
 
 > Up to 1.4.0 this said a reinstall or new phone gets your history back.
 > It doesn't: Firestore sync is push-only, with no restore. Don't claim it
 > until restore ships.
+
+---
+
+## Release notes, 1.6.0 (≤ 500 chars)
+
+```
+<en-US>
+• Every day has its own page: look back, add a note, fix what you forgot
+• Month and year views in Insights, and a journal for your notes
+• Habits: your own small daily checklist
+• A home-screen widget, a Quick Settings tile and new pots for your fern
+• App lock, gentle sounds, and a rest timer that keeps going
+• Many small fixes
+</en-US>
+```
+(331 / 500 chars inside the tags)
 
 ---
 

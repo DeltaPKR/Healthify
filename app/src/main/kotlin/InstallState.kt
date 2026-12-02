@@ -2,6 +2,7 @@ package com.healthify.app
 
 import android.content.Context
 import com.healthify.app.data.db.AppDatabase
+import com.healthify.app.ui.dashboard.WhatsNew
 
 /**
  * Android Auto Backup used to restore healthify_prefs onto a new phone while
@@ -26,6 +27,7 @@ object InstallState {
         "kind_backfill_done",
         "freeze_seen_through",
         KEY_FERN_INTRO_SEEN,
+        WhatsNew.KEY,
     )
 
     /**

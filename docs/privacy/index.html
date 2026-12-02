@@ -117,7 +117,7 @@
 <h1 style="font-size:28px;margin:0 0 6px;letter-spacing:-0.4px;">Privacy Policy</h1>
 <p class="meta">
   <strong>Effective date:</strong> 2026-05-18 &nbsp;·&nbsp;
-  <strong>Last updated:</strong> 2026-11-03<br>
+  <strong>Last updated:</strong> 2026-12-02<br>
   <strong>App:</strong> Fernday (<code>com.DeltaPKR.Healthify</code>) &nbsp;·&nbsp;
   <strong>Publisher:</strong> DeltaPKR<br>
   <strong>Contact:</strong> <a href="mailto:deltapkr.developer@gmail.com">deltapkr.developer@gmail.com</a>
@@ -140,10 +140,14 @@ and your rights regarding that information.</p>
   <li><strong>Food details (optional):</strong> when you log a food you searched for or scanned, the meal also stores its barcode, the amount in grams, and its calories, protein, carbohydrate, fat, fibre, sugar and Nutri-Score. Foods you look up are kept in a local food list so you can log them again; foods you add yourself (a name, calories per 100 g, and optionally a barcode) are kept there too.</li>
   <li><strong>Calorie-counting settings (optional, off by default):</strong> whether calorie counting is on, your activity level, your goal (maintain, lose or gain weight), and your own daily calorie target if you set one.</li>
   <li><strong>Workouts (optional):</strong> routines you create (a name and the exercises in it with their sets, reps or time, and rest), exercises you add yourself (a name and how you track it), and the workouts you do in the workout player: each set's exercise, reps, weight and time, whether it was a warm-up, any personal record it set, and the workout's length and an estimated calorie burn (shown only if calorie counting is on). The exercise library itself is part of the app and needs no connection.</li>
+  <li><strong>A note and tags for a day (optional):</strong> a few lines you write about a day and tags you pick for it (such as “Work” or “Outdoors”, or your own). Kept only on your phone.</li>
+  <li><strong>Habits (optional):</strong> habits you add (a name, an emoji, a colour, which days and how many times a day), the days you ticked them off, and a reminder time if you set one. Kept only on your phone.</li>
+  <li><strong>Sleep and steps typed in (optional):</strong> when Health Connect has no number for a day, the hours of sleep and steps you enter yourself. Kept on your phone; if that day has a check-in, they are part of its summary like any check-in answer.</li>
+  <li><strong>Workout notes (optional):</strong> a few words you add to a finished workout. Kept only on your phone.</li>
 </ul>
 <p>All of these are stored locally on the device in an SQLite database.
-A copy is synced to Firebase Firestore under an
-anonymous identifier. Sync is one-way today: the app sends its records to
+A copy of everything not marked “kept only on your phone” is synced to
+Firebase Firestore under an anonymous identifier. Sync is one-way today: the app sends its records to
 Firestore but does not yet restore them on a new install or another device.</p>
 
 <h3>1.2 Health Connect</h3>
@@ -209,6 +213,12 @@ them in Health Connect.</p>
   <li>We do not sell personal information.</li>
 </ul>
 
+<h3>1.5 App lock, widget and tile</h3>
+<ul>
+  <li><strong>App lock (optional, off by default):</strong> asks for your phone’s own screen lock (PIN, pattern, password, fingerprint or face) through Android when Fernday opens. Fernday never sees or stores it and needs no extra permission for it. While the lock is on, the recent-apps list shows a blank preview of the app.</li>
+  <li><strong>Home-screen widget and Quick Settings tile (optional):</strong> if you add them, they show your fern, your streak, today’s water and how many of today’s habits are done, and let you add a glass of water. Anyone who can see your home screen or your quick settings can see them, even while the app lock is on. Remove them like any other widget or tile.</li>
+</ul>
+
 <h2>2. How we use information</h2>
 <p>We use the data described in §1 to:</p>
 <ol>
@@ -225,7 +235,7 @@ third-party marketing, or any automated decision making with legal effects.</p>
   <thead><tr><th>Location</th><th>What is stored</th></tr></thead>
   <tbody>
     <tr><td>On your device (app's private storage)</td>
-        <td>Full profile, check-ins, water/meal/activity logs, workouts with their sets, your routines and exercises, reminders, your food list (looked-up foods are removed after 180 days unused)</td></tr>
+        <td>Full profile, check-ins, water/meal/activity logs, notes and tags, habits and their ticks, workouts with their sets and notes, your routines and exercises, reminders, your food list (looked-up foods are removed after 180 days unused)</td></tr>
     <tr><td>Firebase Firestore (Google Cloud, EU/US multi-region)</td>
         <td>Anonymous UID, profile summary and calorie settings, daily check-in summaries, daily water totals, meal logs with their food details, activity and workout logs with their sets, your routines and exercises (mirror of on-device DB)</td></tr>
     <tr><td>Firebase Authentication</td>
@@ -269,6 +279,8 @@ installation files. Your health data does not roam through Google account backup
 <ul>
   <li><strong>Revoke Health Connect access</strong> — Android system settings → Health Connect → Permissions → Fernday.</li>
   <li><strong>Stop saving workouts to Health Connect</strong> — Move tab → settings → Save to Health Connect. Delete saved sessions in the Health Connect app.</li>
+  <li><strong>Turn the app lock on or off</strong> — Profile → Settings → App lock.</li>
+  <li><strong>Change or delete a note, tags or a habit</strong> — on that day’s page, or in Habits.</li>
   <li><strong>Disable notifications</strong> — Android system settings → Apps → Fernday → Notifications.</li>
   <li><strong>Delete your data</strong> — Uninstall the app to remove the local database. To delete the synced copy on Firestore, email
       <a href="mailto:deltapkr.developer@gmail.com">deltapkr.developer@gmail.com</a>
@@ -294,6 +306,7 @@ and we will delete it.</p>
   <li>The local database lives in the app's private, Credential-Encrypted storage (sandboxed by Android).</li>
   <li>Release builds are minified and obfuscated via R8, with crash mapping files uploaded only to Firebase.</li>
   <li>We do not log raw health data; only aggregated summaries are persisted.</li>
+  <li>The optional app lock keeps the app’s screens behind your phone’s own screen lock.</li>
 </ul>
 <p>No system is perfectly secure. If you discover a vulnerability, email
 <a href="mailto:deltapkr.developer@gmail.com">deltapkr.developer@gmail.com</a>.</p>

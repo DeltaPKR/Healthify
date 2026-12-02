@@ -1,7 +1,7 @@
 # Fernday — Privacy Policy
 
 **Effective date:** 2026-05-18
-**Last updated:** 2026-11-03
+**Last updated:** 2026-12-02
 **App:** Fernday (`com.DeltaPKR.Healthify`)
 **Publisher:** DeltaPKR
 **Contact:** deltapkr.developer@gmail.com
@@ -45,10 +45,14 @@ During onboarding and daily check-ins you may enter:
   was a warm-up, any personal record it set, and the workout's length and
   an estimated calorie burn (shown only if calorie counting is on). The
   exercise library itself is part of the app and needs no connection.
+- **A note and tags for a day (optional):** a few lines you write about a day and tags you pick for it (such as “Work” or “Outdoors”, or your own). Kept only on your phone.
+- **Habits (optional):** habits you add (a name, an emoji, a colour, which days and how many times a day), the days you ticked them off, and a reminder time if you set one. Kept only on your phone.
+- **Sleep and steps typed in (optional):** when Health Connect has no number for a day, the hours of sleep and steps you enter yourself. Kept on your phone; if that day has a check-in, they are part of its summary like any check-in answer.
+- **Workout notes (optional):** a few words you add to a finished workout. Kept only on your phone.
 
 All of these are stored locally on the device in an SQLite database.
-A copy is synced to Firebase Firestore under an anonymous
-identifier. Sync is one-way today: the app sends its records to Firestore
+A copy of everything not marked "kept only on your phone" is synced to
+Firebase Firestore under an anonymous identifier. Sync is one-way today: the app sends its records to Firestore
 but does not yet restore them on a new install or another device.
 
 ### 1.2 Health Connect
@@ -123,6 +127,11 @@ stay until you delete them in Health Connect.
 - We do not share data with advertisers.
 - We do not sell personal information.
 
+### 1.5 App lock, widget and tile
+
+- **App lock (optional, off by default):** asks for your phone’s own screen lock (PIN, pattern, password, fingerprint or face) through Android when Fernday opens. Fernday never sees or stores it and needs no extra permission for it. While the lock is on, the recent-apps list shows a blank preview of the app.
+- **Home-screen widget and Quick Settings tile (optional):** if you add them, they show your fern, your streak, today’s water and how many of today’s habits are done, and let you add a glass of water. Anyone who can see your home screen or your quick settings can see them, even while the app lock is on. Remove them like any other widget or tile.
+
 ---
 
 ## 2. How we use information
@@ -146,7 +155,7 @@ third-party marketing, or any automated decision making with legal effects.
 
 | Location                                                           | What is stored                                                                    |
 |--------------------------------------------------------------------|-----------------------------------------------------------------------------------|
-| On your device (app's private storage)             | Full profile, check-ins, water/meal/activity logs, workouts with their sets, your routines and exercises, reminders, your food list (looked-up foods are removed after 180 days unused) |
+| On your device (app's private storage)             | Full profile, check-ins, water/meal/activity logs, notes and tags, habits and their ticks, workouts with their sets and notes, your routines and exercises, reminders, your food list (looked-up foods are removed after 180 days unused) |
 | Firebase Firestore (Google Cloud, EU/US multi-region)              | Anonymous UID, profile summary and calorie settings, daily check-in summaries, daily water totals, meal logs with their food details, activity and workout logs with their sets, your routines and exercises (mirror of on-device DB) |
 | Firebase Authentication                                            | Anonymous UID + sign-in token                                                     |
 | Firebase Crashlytics (release builds only)                         | Crash stack traces + device metadata + anonymous UID                              |
@@ -189,6 +198,8 @@ You can, at any time:
   Permissions → Fernday.
 - **Stop saving workouts to Health Connect** — Move tab → settings → Save
   to Health Connect. Delete saved sessions in the Health Connect app.
+- **Turn the app lock on or off** — Profile → Settings → App lock.
+- **Change or delete a note, tags or a habit** — on that day's page, or in Habits.
 - **Disable notifications** — Android system settings → Apps → Fernday →
   Notifications.
 - **Delete your data** — Uninstall the app to remove the local database.
@@ -223,6 +234,7 @@ data to us, contact deltapkr.developer@gmail.com and we will delete it.
 - Release builds are minified and obfuscated via R8, with crash mapping
   files uploaded only to Firebase.
 - We do not log raw health data; only aggregated summaries are persisted.
+- The optional app lock keeps the app's screens behind your phone's own screen lock.
 
 No system is perfectly secure. If you discover a vulnerability, email
 deltapkr.developer@gmail.com.

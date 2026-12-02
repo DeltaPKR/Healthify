@@ -16,6 +16,7 @@ import com.healthify.app.AppLock
 import com.healthify.app.AppLockPolicy
 import com.healthify.app.focus.FocusArea
 import com.healthify.app.ui.theme.*
+import com.healthify.app.ui.theme.OnResume
 import com.healthify.app.units.UnitSystem
 import com.healthify.app.units.Units
 
@@ -85,7 +86,7 @@ fun AppLockDialog(onDismiss: () -> Unit) {
 
 /** Runs [check] whenever the screen comes back, e.g. from the phone's settings. */
 @Composable
-private fun LifecycleResumeCheck(check: () -> Unit) = androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { check() }
+private fun LifecycleResumeCheck(check: () -> Unit) = OnResume(check)
 
 
 /** How big one glass is; water is counted in glasses. */

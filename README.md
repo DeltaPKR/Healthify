@@ -11,17 +11,16 @@ A calm daily wellness tracker for Android. One check-in a day — mood,
 water, food, sleep, and a rating of how the day went — turned into a
 wellness score, a streak, and a weekly trend.
 
-**Status:** production on Google Play. Current release 1.4.2
-(versionCode 23): the app is renamed Fernday. 1.4.1 (optional saving of
-workouts to Health Connect) was rejected for its name and never shipped,
-so 1.4.2 carries it, along with 1.4.0's workouts: ten built-in routines
-or your own, an exercise library of ~870 exercises, and a set-by-set
-workout player with rest timer and personal records.
+**Status:** production on Google Play with 1.5.0 (versionCode 24): the
+fern, forgiving streaks and the 04:00 day. 1.6.0 (25) is ready to sign:
+a page for every day, month and year views, a journal, custom habits, a
+home-screen widget and Quick Settings tile, sounds, an app lock and fern
+pots.
 
 | | |
 |---|---|
 | Package | `com.DeltaPKR.Healthify` |
-| Current version | 1.4.2 (23) |
+| Current version | 1.6.0 (25); 1.5.0 (24) on Play |
 | Min / target SDK | 26 (Android 8.0) / 36 |
 | Privacy policy | https://deltapkr.github.io/Healthify/privacy/ |
 | Publisher | DeltaPKR — deltapkr.developer@gmail.com |
@@ -51,18 +50,29 @@ workout player with rest timer and personal records.
   estimated 1-rep max, most reps, longest hold).
 - **Reminders.** Water, movement, check-in and wind-down nudges on exact
   alarms, surviving reboot and app update.
-- **Insights.** Wellness-trend chart, 7-day averages and goal progress,
-  weekly mood strip, current and longest streak.
+- **Insights.** Week (trend, averages, goals, mood strip, patterns that go
+  with better moods), month (a calendar of scores or moods) and year (year
+  in pixels, monthly averages, totals).
+- **A page for every day.** Score and answers, a note and tags, water,
+  sleep, steps, meals, activities and habits, all editable. A journal
+  lists the notes and tags, with search.
+- **Habits.** A small daily checklist on chosen days, with an optional
+  reminder that has a Done button. Habits feed neither score nor streak.
+- **Outside the app.** A home-screen widget (2×2 and 4×2), a Quick
+  Settings tile and launcher shortcuts; "+1 glass" never opens the app.
+- **App lock (optional).** The phone's own screen lock in front of the
+  app; recent-apps preview blanked.
 - **A fern that grows with you.** Procedurally drawn and unique per install,
   it grows with check-ins, droops (never dies) on missed days and unlocks
-  species at milestones.
+  species and pots at milestones.
 - **Forgiving streaks.** A day runs 04:00 → 04:00, yesterday can be checked
   in until noon, and every 7 days in a row earns a streak freeze.
 - **Offline-first**, with a one-way anonymous Firestore copy (restore is
   not available yet).
 
 No ads, no account; anonymous usage and crash reports can be switched off. Health Connect readings stay on the
-device; only the daily summary saved with a check-in is synced.
+device; only the daily summary saved with a check-in is synced. Notes,
+tags, habits and workout notes never leave the device.
 
 ---
 
@@ -101,7 +111,7 @@ sleep entered by hand.
 | Permission | Why |
 |---|---|
 | `POST_NOTIFICATIONS` | Deliver reminders (Android 13+) |
-| `SCHEDULE_EXACT_ALARM` / `USE_EXACT_ALARM` | Fire a 6:00 PM reminder at 6:00 PM |
+| `SCHEDULE_EXACT_ALARM` / `USE_EXACT_ALARM` | Fire a 6:00 PM reminder at 6:00 PM; end a workout rest on time in the background |
 | `RECEIVE_BOOT_COMPLETED` | Re-arm reminders after reboot or update |
 | `INTERNET` / `ACCESS_NETWORK_STATE` | Firestore sync, offline detection |
 

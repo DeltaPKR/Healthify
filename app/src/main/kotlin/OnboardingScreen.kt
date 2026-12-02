@@ -37,6 +37,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.healthify.app.HealthifyApp
 import com.healthify.app.KEY_FERN_INTRO_SEEN
+import com.healthify.app.ui.dashboard.WhatsNew
 import com.healthify.app.KEY_HC_PERMS_ASKED
 import com.healthify.app.KEY_NOTIF_PERM_ASKED
 import com.healthify.app.analytics.Analytics
@@ -186,6 +187,8 @@ class OnboardingViewModel(
         val prefs = context.getSharedPreferences(HealthifyApp.PREFS_FILE, Context.MODE_PRIVATE)
         // They met their fern on the welcome step; no Home intro needed.
         prefs.edit().putBoolean(KEY_FERN_INTRO_SEEN, true).apply()
+        // Everything is new to them: no "What's new".
+        WhatsNew.markSeen(context)
         val notificationsOn = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED

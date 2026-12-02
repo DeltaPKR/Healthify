@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.healthify.app.AppLock
 import com.healthify.app.LockCover
+import com.healthify.app.ui.dashboard.WhatsNew
+import com.healthify.app.ui.dashboard.WhatsNewDialog
 import com.healthify.app.ui.workout.WorkoutHistoryScreen
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -833,6 +835,11 @@ private fun DashboardPage(
 
     var fernIntroSeen by remember { mutableStateOf(prefs.getBoolean(KEY_FERN_INTRO_SEEN, false)) }
     val hasCheckIns = (vm.uiState.streak?.checkIns?.isNotEmpty()) == true
+    var whatsNew by remember { mutableStateOf(WhatsNew.pending(ctx)) }
+    // After the fern's own introduction, for those who get both.
+    if (whatsNew && vm.uiState.loaded && (fernIntroSeen || !hasCheckIns)) {
+        WhatsNewDialog(onDismiss = { whatsNew = false; WhatsNew.markSeen(ctx) })
+    }
 
     DashboardScreen(
         viewModel               = vm,

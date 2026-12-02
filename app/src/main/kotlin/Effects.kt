@@ -60,7 +60,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
@@ -145,11 +145,31 @@ fun rememberTabScrollState(): ScrollState {
     return state
 }
 
+/**
+ * Runs [onResume] each time the screen resumes, and right away if it already
+ * has. Uses Compose UI's lifecycle owner on purpose: lifecycle-compose 2.8's
+ * LifecycleEventEffect finds that owner by reflection on Compose UI 1.6,
+ * which R8 removes, so release builds crashed with "CompositionLocal
+ * LocalLifecycleOwner not present" (ReleaseSafetyTest keeps it out).
+ */
+@Composable
+fun OnResume(onResume: () -> Unit) {
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val latest by rememberUpdatedState(onResume)
+    DisposableEffect(owner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) latest()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+}
+
 /** The part of the day, kept current while the app stays open. */
 @Composable
 fun rememberTimeOfDay(): TimeOfDay {
     var tod by remember { mutableStateOf(TimeOfDay.now()) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tod = TimeOfDay.now() }
+    OnResume { tod = TimeOfDay.now() }
     LaunchedEffect(Unit) {
         while (true) {
             delay(60_000L)

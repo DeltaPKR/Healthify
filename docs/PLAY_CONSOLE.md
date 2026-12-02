@@ -126,6 +126,11 @@ Installed apps, User-payment info.
 > per user. This is the **core function** of the reminders feature; the
 > app gracefully falls back to `setAndAllowWhileIdle` if the permission
 > is revoked.
+>
+> Since 1.6.0 the same permission also ends the workout rest timer: while
+> a workout is open and the app is in the background, one exact alarm
+> tells the user that the rest they started is over. It is set only when
+> the app leaves the screen during a rest, and cancelled when it returns.
 
 ### `RECEIVE_BOOT_COMPLETED`
 
@@ -652,3 +657,48 @@ permissions (check with the command in `docs/ROADMAP.md` → Verification).
       Check in any time — a day now runs until 4 AM, and you can catch up on
       yesterday until noon. Every 7 days in a row earns a streak freeze.
       Clearer reminders, set up your way."
+
+## 19. Release 1.6.0 (versionCode 25) — everyday: days, habits, widget, lock
+
+**What changes for users.** Every day has a page (score, answers, note,
+tags, water, sleep, steps, meals, activities, habits). Insights gains a
+month calendar, a year in pixels and careful mood patterns; a journal
+lists notes and tags. Custom habits with optional reminders. A home-screen
+widget, a Quick Settings tile, a "Log meal" shortcut, and "+1 glass" that
+no longer opens the app. Sound effects, an optional app lock, calmer
+motion, fern pots, and a rest timer that keeps going outside the player.
+Many fixes (comma decimals, a check-in kept through rotation and process
+death, reminders that replace themselves, snooze and pause). Also fixes a
+crash in release builds since 1.4.1: opening Move settings, or the Health
+Connect offer on a fresh workout summary, closed the app. Crashlytics may
+show it for 1.4.2 and 1.5.0 as "CompositionLocal LocalLifecycleOwner not
+present".
+
+**No new permissions.** The merged manifest must list exactly 1.5.0's
+permissions. New components: a widget receiver, a Quick Settings tile
+service (bound with the system's BIND_QUICK_SETTINGS_TILE permission,
+which is not a uses-permission), a rest-alarm receiver and two
+non-exported activities (the app lock and the quick "+1 glass").
+
+**Data safety: no change, and why.** Notes, tags, habits and workout notes
+stay on the device, so they are not "collected" in Play's sense; workout
+notes were taken out of the cloud copy. Sleep and steps typed by hand reach
+the cloud copy only as part of a check-in, like the check-in answers
+already declared under Health info. No new SDKs, no new third parties.
+
+**Health apps declaration: no change.** Still Steps and Sleep read and
+Exercise write; nothing new is read or written.
+
+**Before submitting:**
+
+- [ ] Build the signed AAB for 1.6.0 (25); upload to Internal testing and
+      check the upgrade on a device that has 1.5.0 (history, streak, fern
+      and reminders kept; "What's new" shows once).
+- [ ] Permissions declaration (§6): if Play asks again, add the rest-timer
+      paragraph to the exact-alarm answer.
+- [ ] Privacy policy: publish the updated `docs/privacy/index.html`
+      (last updated 2026-12-02).
+- [ ] Main store listing: short and full description from
+      `STORE_LISTING.md`. New screenshots (day page, month view, widget)
+      are optional.
+- [ ] Release notes from `STORE_LISTING.md`.

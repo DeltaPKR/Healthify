@@ -10,6 +10,30 @@ import java.io.File
  * literals in code. Only identifiers that can't change are allowed (the
  * package id and the GitHub Pages URL). Runs with the module as working dir.
  */
+/**
+ * APIs that work in debug and crash in a minified release: lifecycle-compose
+ * 2.8 looks up Compose UI 1.6's LocalLifecycleOwner by reflection, which R8
+ * strips. Use OnResume (Effects.kt) or Compose UI's LocalLifecycleOwner.
+ */
+class ReleaseSafetyTest {
+    private val banned = listOf(
+        "androidx.lifecycle.compose.LifecycleEventEffect",
+        "androidx.lifecycle.compose.LifecycleResumeEffect",
+        "androidx.lifecycle.compose.LifecycleStartEffect",
+        "androidx.lifecycle.compose.LocalLifecycleOwner",
+        "androidx.lifecycle.compose.collectAsStateWithLifecycle",
+        "androidx.lifecycle.compose.currentStateAsState",
+    )
+
+    @Test fun noReflectionBoundLifecycleComposeApis() {
+        val offenders = File("src/main/kotlin").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .flatMap { f -> f.readLines().withIndex().filter { (_, l) -> banned.any { it in l } }.map { "${f.name}:${it.index + 1}" } }
+            .toList()
+        assertTrue("Crashes in release builds: $offenders", offenders.isEmpty())
+    }
+}
+
 class NoOldNameTest {
 
     private val allowed = listOf("com.DeltaPKR.Healthify", "deltapkr.github.io/Healthify")

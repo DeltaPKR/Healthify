@@ -25,10 +25,11 @@ import androidx.compose.ui.unit.sp
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+
 import com.healthify.app.health.WorkoutHealthSync
 import com.healthify.app.logs.WeeklyGoal
 import com.healthify.app.ui.theme.*
+import com.healthify.app.ui.theme.OnResume
 import kotlinx.coroutines.launch
 
 /**
@@ -69,7 +70,7 @@ fun rememberHealthWriteSwitch(sync: WorkoutHealthSync, onTurnedOn: () -> Unit = 
             if (sync.hasPermission()) granted(true) else { com.healthify.app.AppLock.leavingOnPurpose(); launcher.launch(sync.permissions) }
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    OnResume {
         scope.launch {
             state.on = sync.isOn()
             state.loaded = true
