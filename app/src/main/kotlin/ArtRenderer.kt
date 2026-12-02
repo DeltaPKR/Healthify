@@ -45,6 +45,6 @@ object ArtRenderer {
     /** The fern alone, [px] square, on transparent or on [background]. */
     fun fern(state: FernState, px: Int, showPot: Boolean = true, background: Color? = null): Bitmap = render(px, px) {
         background?.let { drawRect(it) }
-        drawFern(FernSkeletons.build(FernShape.of(state)), state.vigor, state.frost, showPot = showPot)
+        drawFern(FernSkeletons.build(FernShape.of(state)), state.vigor, state.frost, showPot = showPot, pot = state.pot)
     }
 }

@@ -29,11 +29,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,9 +45,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.healthify.app.fern.FernCanvas
 import com.healthify.app.fern.FernModel
+import com.healthify.app.fern.FernPot
 import com.healthify.app.fern.FernSpecies
 import com.healthify.app.fern.FernStage
 import com.healthify.app.fern.FernState
+import com.healthify.app.fern.drawPotAlone
 import com.healthify.app.sound.Sfx
 import com.healthify.app.sound.Sounds
 import com.healthify.app.streak.StreakMath
@@ -291,6 +297,7 @@ private fun FernWeek(snap: StreakSnapshot, accent: Color, onOpenDay: (LocalDate)
 fun FernSheet(
     snap: StreakSnapshot,
     onChoose: (FernSpecies) -> Unit,
+    onChoosePot: (FernPot) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val fern = snap.fern
@@ -388,6 +395,22 @@ fun FernSheet(
                 color = TextMuted
             )
         }
+        Spacer(Modifier.height(18.dp))
+        Text("POTS", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FernPot.entries.forEach { pot ->
+                PotTile(pot, unlocked = pot in fern.pots, selected = pot == fern.pot, onClick = { haptics.tick(); onChoosePot(pot) }, modifier = Modifier.weight(1f))
+            }
+        }
+        FernPot.entries.firstOrNull { it !in fern.pots }?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Next pot: ${it.label} — ${it.requirement.replaceFirstChar { c -> c.lowercase() }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Text(
             "Your fern grows with every check-in. Miss a few days and it droops — it never dies.",
@@ -405,6 +428,41 @@ fun fernGrowthLine(fern: FernState): String {
         next == null -> "Fully grown. Every check-in keeps it lush."
         fern.toNextStage == 1 -> "1 more check-in to ${next.label.lowercase()}"
         else -> "${fern.toNextStage} more check-ins to ${next.label.lowercase()}"
+    }
+}
+
+/** A pot to pick; a locked one says what earns it. */
+@Composable
+private fun PotTile(pot: FernPot, unlocked: Boolean, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .background(if (selected) Green.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+            .border(1.dp, if (selected) Green.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.08f), shape)
+            .clickable(enabled = unlocked, onClickLabel = "Choose the ${pot.label.lowercase()} pot", onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = if (unlocked) "${pot.label} pot" else "${pot.label} pot, locked. ${pot.requirement}"
+                this.selected = selected
+            }
+            .padding(vertical = 8.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            if (unlocked) {
+                // The pot alone, enlarged around where it sits in the fern frame.
+                Canvas(Modifier.fillMaxSize()) {
+                    val pivot = Offset(size.width / 2f, size.height * 0.855f)
+                    translate(top = size.height * (0.5f - 0.855f)) {
+                        scale(2.4f, pivot) { drawPotAlone(pot) }
+                    }
+                }
+            } else {
+                Icon(Icons.Rounded.Lock, contentDescription = null, tint = TextDim, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(pot.label, style = MaterialTheme.typography.labelSmall, color = if (unlocked) TextPrimary else TextDim, maxLines = 1)
     }
 }
 

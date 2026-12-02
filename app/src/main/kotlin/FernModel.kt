@@ -35,13 +35,41 @@ enum class FernMood(val label: String) {
     RESTING("resting"),
 }
 
-/** What a species needs; all milestone unlocks, none paid. */
+/** What a species or a pot needs; all milestone unlocks, none paid. */
 data class FernProgress(
     val totalCheckIns: Int,
     val longestStreak: Int,
     val finishedWorkouts: Int,
     val healthyDays: Int,
+    /** Habit days done, all habits together. */
+    val habitDays: Int = 0,
+    /** Days with a note. */
+    val notes: Int = 0,
+    /** Check-ins with sleep at or over the goal. */
+    val goalNights: Int = 0,
 )
+
+/** What the fern sits in. Each one is earned with something the app asks of you, never bought. */
+enum class FernPot(val key: String, val label: String, val requirement: String) {
+    CLASSIC("classic", "Glass", "Your first pot"),
+    TERRACOTTA("terracotta", "Clay", "Tick off 30 habit days"),
+    STONEWARE("stoneware", "Stone", "Write 10 notes"),
+    MOSSY("mossy", "Moss", "Log 25 workouts or activities"),
+    MOON("moon", "Moon", "Sleep your goal 14 nights");
+
+    fun isUnlocked(p: FernProgress): Boolean = when (this) {
+        CLASSIC    -> true
+        TERRACOTTA -> p.habitDays >= 30
+        STONEWARE  -> p.notes >= 10
+        MOSSY      -> p.finishedWorkouts >= 25
+        MOON       -> p.goalNights >= 14
+    }
+
+    companion object {
+        fun byKey(key: String?): FernPot? = entries.firstOrNull { it.key == key }
+        fun unlocked(p: FernProgress): Set<FernPot> = entries.filter { it.isUnlocked(p) }.toSet()
+    }
+}
 
 enum class FernSpecies(val key: String, val label: String, val requirement: String) {
     BOSTON("boston", "Boston fern", "Your first fern"),
@@ -115,6 +143,8 @@ data class FernState(
     /** Check-ins until the next stage; 0 at the last one. */
     val toNextStage: Int,
     val seed: Long,
+    val pot: FernPot = FernPot.CLASSIC,
+    val pots: Set<FernPot> = setOf(FernPot.CLASSIC),
 )
 
 object FernModel {
@@ -139,6 +169,7 @@ object FernModel {
         val yesterday = input.today.minusDays(1)
         val unlocked = FernSpecies.unlocked(input.progress)
         val chosen = FernSpecies.byKey(input.appearance.species)
+        val pots = FernPot.unlocked(input.progress)
         val previous = input.previousCheckIn
 
         return FernState(
@@ -159,6 +190,8 @@ object FernModel {
             seed        = input.appearance.seed.takeIf { it != 0L }
                           ?: input.firstCheckIn?.toEpochDay()?.takeIf { it != 0L }
                           ?: 1L,
+            pot         = FernPot.byKey(input.appearance.pot)?.takeIf { it in pots } ?: FernPot.CLASSIC,
+            pots        = pots,
         )
     }
 

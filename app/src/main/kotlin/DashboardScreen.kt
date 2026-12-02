@@ -49,6 +49,7 @@ import com.healthify.app.data.db.UserEntity
 import com.healthify.app.data.db.WorkoutSessionEntity
 import com.healthify.app.data.repository.AppRepository
 import com.healthify.app.data.repository.LogRepository
+import com.healthify.app.fern.FernPot
 import com.healthify.app.firebase.FirebaseSync
 import com.healthify.app.health.HealthConnectManager
 import com.healthify.app.logs.ActivityType
@@ -350,6 +351,14 @@ class DashboardViewModel(
     }
 
     /** Changes only the fern's look; locked species can't be chosen. */
+    /** Changes only the pot; locked pots can't be chosen. */
+    fun choosePot(pot: FernPot) = viewModelScope.launch {
+        val snap = uiState.streak ?: return@launch
+        if (pot !in snap.fern.pots) return@launch
+        val current = Appearance.parse(snap.user?.appearance)
+        repo.setAppearance(current.copy(pot = pot.key).toJson())
+    }
+
     fun chooseSpecies(species: FernSpecies) = viewModelScope.launch {
         val snap = uiState.streak ?: return@launch
         if (species !in snap.fern.unlocked) return@launch
@@ -591,7 +600,7 @@ fun DashboardScreen(
     }
     val snap = s.streak
     if (showFernSheet && snap != null) {
-        FernSheet(snap, onChoose = viewModel::chooseSpecies, onDismiss = { showFernSheet = false })
+        FernSheet(snap, onChoose = viewModel::chooseSpecies, onChoosePot = viewModel::choosePot, onDismiss = { showFernSheet = false })
     }
     if (showFernIntro && snap != null && s.loaded) {
         FernIntroDialog(snap, onDismiss = onFernIntroSeen)

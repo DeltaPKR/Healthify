@@ -75,6 +75,7 @@ fun DrawScope.drawFern(
     sway: Float = 0f,
     unfurl: Float = 1f,
     showPot: Boolean = true,
+    pot: FernPot = FernPot.CLASSIC,
 ) {
     val fr = Frame(size)
     val pal = palette(skeleton.species)
@@ -97,7 +98,13 @@ fun DrawScope.drawFern(
         }
     }
     if (frost) drawFrost(fr, skeleton)
-    if (showPot) drawPot(fr) else drawSoil(fr)
+    if (showPot) drawPot(fr, pot) else drawSoil(fr)
+}
+
+/** A pot on its own, as the fern would sit in it, for the picker. */
+fun DrawScope.drawPotAlone(pot: FernPot) {
+    val fr = Frame(size)
+    drawPot(fr, pot)
 }
 
 private fun DrawScope.drawFrond(
@@ -230,24 +237,93 @@ private fun DrawScope.drawSoil(fr: Frame) {
     drawOval(Soil, Offset(c.x - w / 2f, c.y - h / 2f), Size(w, h))
 }
 
-/** The classic pot: frosted glass, to match the app's glass cards. */
-private fun DrawScope.drawPot(fr: Frame) {
+/** The usual tapered pot: straight sides, a rounded foot. */
+private fun potBody(fr: Frame, top: Float): Path = Path().apply {
+    val a = fr.o(P(0.345f, top + 0.018f)); val b = fr.o(P(0.655f, top + 0.018f))
+    val c = fr.o(P(0.615f, 0.955f)); val d = fr.o(P(0.385f, 0.955f))
+    moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y)
+    quadraticBezierTo((c.x + d.x) / 2f, c.y + fr.l(0.012f), d.x, d.y)
+    close()
+}
+
+private fun DrawScope.drawPot(fr: Frame, pot: FernPot) {
     val top = FernSkeletons.BASE.y
     drawSoil(fr)
-    val body = Path().apply {
-        val a = fr.o(P(0.345f, top + 0.018f)); val b = fr.o(P(0.655f, top + 0.018f))
-        val c = fr.o(P(0.615f, 0.955f)); val d = fr.o(P(0.385f, 0.955f))
-        moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y)
-        quadraticBezierTo((c.x + d.x) / 2f, c.y + fr.l(0.012f), d.x, d.y)
-        close()
-    }
-    drawPath(body, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f)),
-        startY = fr.o(P(0f, top)).y, endY = fr.o(P(0f, 0.96f)).y))
-    drawPath(body, Color.White.copy(alpha = 0.22f), style = Stroke(fr.l(0.005f)))
+    val topY = fr.o(P(0f, top)).y
+    val footY = fr.o(P(0f, 0.96f)).y
     val rimTop = fr.o(P(0.325f, top - 0.012f))
     val rimSize = Size(fr.l(0.35f), fr.l(0.04f))
-    drawRoundRect(Color.White.copy(alpha = 0.10f), rimTop, rimSize, CornerRadius(fr.l(0.02f)))
-    drawRoundRect(Color.White.copy(alpha = 0.30f), rimTop, rimSize, CornerRadius(fr.l(0.02f)), style = Stroke(fr.l(0.005f)))
+    val rimR = CornerRadius(fr.l(0.02f))
+    val hair = fr.l(0.005f)
+    when (pot) {
+        // Frosted glass, to match the app's glass cards.
+        FernPot.CLASSIC -> {
+            val body = potBody(fr, top)
+            drawPath(body, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f)), startY = topY, endY = footY))
+            drawPath(body, Color.White.copy(alpha = 0.22f), style = Stroke(hair))
+            drawRoundRect(Color.White.copy(alpha = 0.10f), rimTop, rimSize, rimR)
+            drawRoundRect(Color.White.copy(alpha = 0.30f), rimTop, rimSize, rimR, style = Stroke(hair))
+        }
+        // Fired clay with a thick band at the top.
+        FernPot.TERRACOTTA -> {
+            val body = potBody(fr, top)
+            drawPath(body, Brush.verticalGradient(listOf(Color(0xFFC8683F), Color(0xFF8F432A)), startY = topY, endY = footY))
+            val shine = fr.o(P(0.39f, top + 0.05f))
+            drawLine(Color.White.copy(alpha = 0.16f), shine, fr.o(P(0.405f, 0.92f)), fr.l(0.012f), StrokeCap.Round)
+            val band = Size(fr.l(0.37f), fr.l(0.06f))
+            val bandTop = fr.o(P(0.315f, top - 0.02f))
+            drawRoundRect(Brush.verticalGradient(listOf(Color(0xFFE08456), Color(0xFFB45A35)), startY = bandTop.y, endY = bandTop.y + band.height),
+                bandTop, band, CornerRadius(fr.l(0.012f)))
+            drawLine(Color(0xFF7A3720), Offset(bandTop.x + hair, bandTop.y + band.height), Offset(bandTop.x + band.width - hair, bandTop.y + band.height), hair * 1.4f)
+        }
+        // A round glazed belly with dark speckles.
+        FernPot.STONEWARE -> {
+            val body = Path().apply {
+                val a = fr.o(P(0.36f, top + 0.012f)); val b = fr.o(P(0.64f, top + 0.012f))
+                val c = fr.o(P(0.58f, 0.955f)); val d = fr.o(P(0.42f, 0.955f))
+                val right = fr.o(P(0.72f, 0.89f)); val left = fr.o(P(0.28f, 0.89f))
+                moveTo(a.x, a.y)
+                lineTo(b.x, b.y)
+                quadraticBezierTo(right.x, right.y, c.x, c.y)
+                lineTo(d.x, d.y)
+                quadraticBezierTo(left.x, left.y, a.x, a.y)
+                close()
+            }
+            drawPath(body, Brush.verticalGradient(listOf(Color(0xFF9DB0C0), Color(0xFF55687A)), startY = topY, endY = footY))
+            listOf(0.40f to 0.84f, 0.47f to 0.91f, 0.55f to 0.83f, 0.60f to 0.90f, 0.44f to 0.88f, 0.52f to 0.94f, 0.58f to 0.86f, 0.49f to 0.85f)
+                .forEach { (x, y) -> drawCircle(Color(0xFF34404C).copy(alpha = 0.55f), fr.l(0.0065f), fr.o(P(x, y))) }
+            drawRoundRect(Color(0xFFB7C6D2), rimTop + Offset(fr.l(0.015f), fr.l(0.008f)), Size(fr.l(0.32f), fr.l(0.028f)), rimR)
+        }
+        // Dark stone, its rim grown over with moss.
+        FernPot.MOSSY -> {
+            val body = potBody(fr, top)
+            drawPath(body, Brush.verticalGradient(listOf(Color(0xFF46544D), Color(0xFF242D29)), startY = topY, endY = footY))
+            drawRoundRect(Color(0xFF39453F), rimTop, rimSize, rimR)
+            val moss = listOf(Color(0xFF4F8C42), Color(0xFF6FAE52), Color(0xFF87C463))
+            for (i in 0..9) {
+                val x = 0.335f + i * 0.0335f
+                val r = fr.l(if (i % 3 == 1) 0.022f else 0.017f)
+                drawCircle(moss[i % 3], r, fr.o(P(x, top - 0.006f + (i % 2) * 0.008f)))
+            }
+            drawCircle(moss[1], fr.l(0.014f), fr.o(P(0.37f, top + 0.045f)))
+            drawCircle(moss[0], fr.l(0.011f), fr.o(P(0.62f, top + 0.06f)))
+        }
+        // Night blue with a crescent and a few stars.
+        FernPot.MOON -> {
+            val body = potBody(fr, top)
+            drawPath(body, Brush.verticalGradient(listOf(Color(0xFF2C3A6B), Color(0xFF141B36)), startY = topY, endY = footY))
+            drawPath(body, Color(0xFFB9C4E8).copy(alpha = 0.25f), style = Stroke(hair))
+            val moon = fr.o(P(0.5f, 0.875f))
+            val r = fr.l(0.034f)
+            drawCircle(Color(0xFFF3E7B3), r, moon)
+            drawCircle(Color(0xFF1F2A52), r * 0.86f, moon + Offset(r * 0.45f, -r * 0.2f))
+            listOf(0.41f to 0.83f, 0.585f to 0.845f, 0.43f to 0.925f, 0.575f to 0.915f).forEach { (x, y) ->
+                drawCircle(Color(0xFFF3E7B3).copy(alpha = 0.85f), fr.l(0.0045f), fr.o(P(x, y)))
+            }
+            drawRoundRect(Color(0xFF3A4A85), rimTop, rimSize, rimR)
+            drawRoundRect(Color(0xFFB9C4E8).copy(alpha = 0.35f), rimTop, rimSize, rimR, style = Stroke(hair))
+        }
+    }
 }
 
 /**
@@ -279,7 +355,7 @@ fun FernCanvas(
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
             .drawWithCache {
                 onDrawBehind {
-                    drawFern(skeleton, vigor, state.frost, sway.value, unfurl(), showPot)
+                    drawFern(skeleton, vigor, state.frost, sway.value, unfurl(), showPot, state.pot)
                 }
             }
     )

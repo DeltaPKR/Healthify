@@ -56,12 +56,19 @@ class StreakRepository(
 ) {
     private val prefs get() = context.getSharedPreferences(HealthifyApp.PREFS_FILE, Context.MODE_PRIVATE)
 
+    /** Counts that unlock pots, apart from the check-ins. */
+    private fun extras(): Flow<Extras> = combine(
+        db.workoutDao().finishedCountFlow(),
+        db.habitDao().completedCountFlow(),
+        db.dayEntryDao().noteCountFlow(),
+    ) { workouts, habits, notes -> Extras(workouts, habits, notes) }
+
     fun snapshots(): Flow<StreakSnapshot> = combine(
         db.checkInDao().getAllCheckIns(),
         db.userDao().getUser(),
-        db.workoutDao().finishedCountFlow(),
+        extras(),
         DayClock.phaseFlow(),
-    ) { checkIns, user, workouts, phase -> compute(checkIns, user, workouts, phase) }
+    ) { checkIns, user, extras, phase -> compute(checkIns, user, extras, phase) }
         .flowOn(Dispatchers.Default)
         .distinctUntilChanged()
 
@@ -69,7 +76,7 @@ class StreakRepository(
         compute(
             db.checkInDao().getAllCheckIns().first(),
             db.userDao().getUserOnce(),
-            db.workoutDao().finishedCountFlow().first(),
+            extras().first(),
             DayClock.phase(),
         )
     }
@@ -124,7 +131,11 @@ class StreakRepository(
     companion object {
         private const val KEY_FREEZE_SEEN_THROUGH = "freeze_seen_through"
 
-        fun compute(checkIns: List<CheckInEntity>, user: UserEntity?, workouts: Int, phase: DayPhase): StreakSnapshot {
+        /** Finished workouts and activities, habit days done, days with a note. */
+        data class Extras(val workouts: Int = 0, val habitDays: Int = 0, val notes: Int = 0)
+
+        fun compute(checkIns: List<CheckInEntity>, user: UserEntity?, extras: Extras, phase: DayPhase): StreakSnapshot {
+            val sleepGoal = user?.sleepGoalHours ?: 8f
             val today = phase.today
             val dates = checkIns.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }.toSet()
             val seed = user?.takeIf { it.streakSeedCount > 0 && it.streakSeedDate.isNotEmpty() }?.let { u ->
@@ -144,8 +155,11 @@ class StreakRepository(
                     progress        = FernProgress(
                         totalCheckIns    = past.size,
                         longestStreak    = streak.longest,
-                        finishedWorkouts = workouts,
+                        finishedWorkouts = extras.workouts,
                         healthyDays      = checkIns.count { HealthScore.isHealthyDay(it, user) },
+                        habitDays        = extras.habitDays,
+                        notes            = extras.notes,
+                        goalNights       = checkIns.count { it.sleepHours > 0f && it.sleepHours >= sleepGoal },
                     ),
                     appearance      = Appearance.parse(user?.appearance),
                 )

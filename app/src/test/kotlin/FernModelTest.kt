@@ -118,6 +118,29 @@ class FernModelTest {
         assertEquals(FernSpecies.BOSTON, junk.species)
     }
 
+    @Test fun potsAreEarnedByWhatTheAppAsksFor() {
+        fun pots(habits: Int = 0, notes: Int = 0, workouts: Int = 0, nights: Int = 0) =
+            FernPot.unlocked(FernProgress(0, 0, workouts, 0, habitDays = habits, notes = notes, goalNights = nights))
+        assertEquals(setOf(FernPot.CLASSIC), pots())
+        assertEquals(setOf(FernPot.CLASSIC), pots(habits = 29, notes = 9, workouts = 24, nights = 13))
+        assertEquals(FernPot.entries.toSet(), pots(habits = 30, notes = 10, workouts = 25, nights = 14))
+        assertEquals(setOf(FernPot.CLASSIC, FernPot.MOON), pots(nights = 14))
+    }
+
+    @Test fun aLockedOrUnknownPotFallsBackToGlass() {
+        val locked = FernModel.state(input(days(-2..0), appearance = Appearance(pot = "moon")))
+        assertEquals(FernPot.CLASSIC, locked.pot)
+        val junk = FernModel.state(input(days(-2..0), appearance = Appearance(pot = "gold")))
+        assertEquals(FernPot.CLASSIC, junk.pot)
+        assertEquals(setOf(FernPot.CLASSIC), junk.pots)
+    }
+
+    @Test fun potKeysStayStable() {
+        // Stored in users.appearance: renaming one would reset someone's pot.
+        assertEquals(listOf("classic", "terracotta", "stoneware", "mossy", "moon"), FernPot.entries.map { it.key })
+        assertEquals(Appearance.DEFAULT_POT, FernPot.CLASSIC.key)
+    }
+
     @Test fun speciesUnlockThresholds() {
         fun unlocked(total: Int = 0, longest: Int = 0, workouts: Int = 0, healthy: Int = 0) =
             FernSpecies.unlocked(FernProgress(total, longest, workouts, healthy))
