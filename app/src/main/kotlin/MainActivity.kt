@@ -299,6 +299,10 @@ fun HealthifyNavGraph() {
                     if (active != null) navController.navigate(Routes.workout(active.id)) { launchSingleTop = true }
                     else { navController.popBackStack(Routes.MAIN, inclusive = false); NavRequests.tab.value = TAB_MOVE }
                 }
+                Dest.MEAL_ADD -> {
+                    val type = MealType.forHour(DayClock.localTime().hour)
+                    navController.navigate(Routes.foodAdd(type, DayClock.todayIso())) { launchSingleTop = true }
+                }
                 Dest.HOME, Dest.FOOD, Dest.MOVE, Dest.INSIGHTS -> {
                     navController.popBackStack(Routes.MAIN, inclusive = false)
                     NavRequests.tab.value = when (dest) {

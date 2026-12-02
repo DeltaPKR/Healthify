@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen widget: the corner the launcher clips to on Android 12+, a fixed one before. -->
+    <dimen name="widget_radius">22dp</dimen>
+</resources>

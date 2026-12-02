@@ -30,6 +30,8 @@ import com.healthify.app.sound.SfxKind
 import com.healthify.app.sound.Sounds
 import com.healthify.app.time.DayClock
 import com.healthify.app.units.UnitsReview
+import com.healthify.app.widget.WaterTileService
+import com.healthify.app.widget.WidgetUpdater
 import com.healthify.app.workout.RestTimer
 import com.healthify.app.workout.WorkoutRepository
 import kotlinx.coroutines.CoroutineScope
@@ -70,6 +72,10 @@ class HealthifyApp : Application() {
             val goal = (repository.getUserOnce()?.waterGoalGlasses ?: 8).coerceAtLeast(1)
             if (date == DayClock.todayIso() && total >= goal) NotificationScheduler.dismissWater(this@HealthifyApp)
         }
+        if (date == DayClock.todayIso()) {
+            WidgetUpdater.request(this)
+            WaterTileService.requestRefresh(this)
+        }
     }
 
     val foodRepository by lazy {
@@ -86,7 +92,7 @@ class HealthifyApp : Application() {
     val workoutRepository by lazy { WorkoutRepository(this, database, appScope, workoutHealthSync) }
 
     /** The user's own daily checklist. */
-    val habitRepository by lazy { HabitRepository(this, database) }
+    val habitRepository by lazy { HabitRepository(this, database) { WidgetUpdater.request(this) } }
 
     /** Looking back: day pages, months and years, the journal. */
     val historyRepository by lazy { HistoryRepository(database) }
@@ -111,6 +117,9 @@ class HealthifyApp : Application() {
             override fun onActivityShown(activity: Activity, first: Boolean) {
                 if (first && Sounds.effectsOn) Sounds.warmUp(SfxKind.EFFECT)
             }
+
+            // Whatever changed while the app was open, the widget has it now.
+            override fun onAppHidden() = WidgetUpdater.request(this@HealthifyApp)
         })
 
         // Before anything reads prefs or opens Room: a restored install can
@@ -160,6 +169,8 @@ class HealthifyApp : Application() {
             // The streak is derived from check-ins; keep the users cache (and
             // Firestore) in step, and give the fern its seed.
             streakRepository.refreshCache()
+            // A force-stop drops the widget's alarm; any start brings it back.
+            WidgetUpdater.request(this@HealthifyApp)
             foodRepository.prune()
             // Health Connect writes that failed or were queued while it was
             // unavailable. Returns at once while the setting is off.

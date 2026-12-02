@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.healthify.app.widget.WaterTileService
+import com.healthify.app.widget.WidgetUpdater
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -347,6 +349,21 @@ fun ProfileScreen(
                     HorizontalDivider(color = Divider)
                     SwitchRow("⏱️ Workout timer sounds", "The 3-2-1, the end of a set and the end of a rest.",
                         Sounds.cuesOn, Sounds::turnCues)
+                }
+            }
+
+            // ── Home screen ──────────────────────────────────────────────
+            val canPin = remember { WidgetUpdater.canPin(context) }
+            if (canPin || WaterTileService.canAdd) {
+                SectionLabel("Outside the app")
+                GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                    Column {
+                        if (canPin) ActionRow("🌿 Home-screen widget", "Your fern, water, habits and check-in",
+                            value = "Add", onClick = { WidgetUpdater.pin(context) }, modifier = Modifier.padding(18.dp))
+                        if (canPin && WaterTileService.canAdd) HorizontalDivider(color = Divider)
+                        if (WaterTileService.canAdd) ActionRow("💧 Quick Settings tile", "A glass of water with one tap",
+                            value = "Add", onClick = { WaterTileService.requestAdd(context) }, modifier = Modifier.padding(18.dp))
+                    }
                 }
             }
 

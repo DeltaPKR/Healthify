@@ -27,10 +27,22 @@
         android:shortcutShortLabel="@string/shortcut_water_short"
         android:shortcutLongLabel="@string/shortcut_water_long">
         <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.DeltaPKR.Healthify"
+            android:targetClass="com.healthify.app.widget.QuickWaterActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="meal_add"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_meal"
+        android:shortcutShortLabel="@string/shortcut_meal_short"
+        android:shortcutLongLabel="@string/shortcut_meal_long">
+        <intent
             android:action="com.healthify.app.action.OPEN"
             android:targetPackage="com.DeltaPKR.Healthify"
             android:targetClass="com.healthify.app.MainActivity">
-            <extra android:name="dest" android:value="WATER_ADD" />
+            <extra android:name="dest" android:value="MEAL_ADD" />
         </intent>
     </shortcut>
 

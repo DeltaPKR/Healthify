@@ -19,6 +19,7 @@ import com.healthify.app.data.db.ReminderKind
 import com.healthify.app.nav.DeepLinks
 import com.healthify.app.nav.Dest
 import com.healthify.app.time.DayClock
+import com.healthify.app.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -439,6 +440,7 @@ class BootReceiver : BroadcastReceiver() {
                     NotificationScheduler.schedule(context, reminder)
                 }
                 StreakAlarm.schedule(context)
+                WidgetUpdater.update(app)
             } finally {
                 pendingResult.finish()
             }

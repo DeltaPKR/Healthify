@@ -18,6 +18,13 @@
     <string name="shortcut_checkin_long">Daily check-in</string>
     <string name="shortcut_water_short">+1 glass</string>
     <string name="shortcut_water_long">Log a glass of water</string>
+    <string name="shortcut_meal_short">Log meal</string>
+    <string name="shortcut_meal_long">Log what you ate</string>
     <string name="shortcut_workout_short">Workout</string>
     <string name="shortcut_workout_long">Start or resume a workout</string>
+
+    <!-- Home-screen widget and Quick Settings tile -->
+    <string name="widget_name">Fern and today</string>
+    <string name="widget_desc">Your fern, streak, water and habits. Add a glass or check in from here.</string>
+    <string name="tile_water">+1 glass</string>
 </resources>

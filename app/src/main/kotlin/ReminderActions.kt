@@ -14,6 +14,7 @@ import com.healthify.app.data.db.ReminderKind
 import com.healthify.app.nav.DeepLinks
 import com.healthify.app.nav.Dest
 import com.healthify.app.time.DayClock
+import com.healthify.app.widget.WidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,6 +46,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
                         NotificationScheduler.dismiss(context, reminder)
                         val habit = ReminderKind.habitSyncId(reminder.kind)?.let { app.habitRepository.bySyncId(it) } ?: return@launch
                         val count = app.habitRepository.addOne(habit, DayClock.todayIso())
+                        WidgetUpdater.update(app)
                         withContext(Dispatchers.Main) {
                             val text = if (count >= habit.target) "${habit.emoji} Done ✓" else "${habit.emoji} $count of ${habit.target}"
                             Toast.makeText(context, text, Toast.LENGTH_SHORT).show()

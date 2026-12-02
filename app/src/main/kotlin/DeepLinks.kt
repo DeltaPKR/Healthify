@@ -7,9 +7,12 @@ import com.healthify.app.MainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 
-/** Where a notification, app shortcut or (later) widget tap should land. */
+/**
+ * Where a notification, app shortcut or widget tap should land. New ones go
+ * at the end: request codes come from the order.
+ */
 enum class Dest {
-    HOME, CHECK_IN, CHECK_IN_YESTERDAY, FOOD, MOVE, INSIGHTS, REMINDERS, WATER_ADD, WORKOUT_START;
+    HOME, CHECK_IN, CHECK_IN_YESTERDAY, FOOD, MOVE, INSIGHTS, REMINDERS, WATER_ADD, WORKOUT_START, MEAL_ADD;
 
     companion object {
         /** A name from an intent extra (also shortcuts.xml); unknown or missing → HOME. */

@@ -27,6 +27,21 @@ object ArtRenderer {
         return image.asAndroidBitmap()
     }
 
+    /** [bitmap] without the fully transparent rows and columns around its content. */
+    fun trim(bitmap: Bitmap): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        val px = IntArray(w * h).also { bitmap.getPixels(it, 0, w, 0, 0, w, h) }
+        var left = w; var right = -1; var top = h; var bottom = -1
+        for (y in 0 until h) for (x in 0 until w) if (px[y * w + x] ushr 24 > 8) {
+            if (x < left) left = x
+            if (x > right) right = x
+            if (y < top) top = y
+            bottom = y
+        }
+        return if (right < left) bitmap else Bitmap.createBitmap(bitmap, left, top, right - left + 1, bottom - top + 1)
+    }
+
     /** The fern alone, [px] square, on transparent or on [background]. */
     fun fern(state: FernState, px: Int, showPot: Boolean = true, background: Color? = null): Bitmap = render(px, px) {
         background?.let { drawRect(it) }
